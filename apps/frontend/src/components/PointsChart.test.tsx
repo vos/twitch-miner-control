@@ -33,8 +33,20 @@ test("offers both a balance and a gain view", async () => {
   );
   const toggle = screen.getByTestId("points-chart-view");
   expect(toggle).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("radio", { name: /gain/i }));
+  await userEvent.click(screen.getByRole("radio", { name: /balance/i }));
+  expect(screen.getByRole("radio", { name: /balance/i })).toBeChecked();
   expect(screen.getByTestId("points-chart")).toBeInTheDocument();
+});
+
+test("opens on the gain view, offered first", () => {
+  // The balance of a channel with a large total barely moves at any zoom;
+  // the gain is absolute, so it is the view worth landing on.
+  renderApp(
+    <PointsChart series={series} range="24h" from={NOW - 24 * HOUR} to={NOW} retentionFloor={null} />,
+  );
+  const radios = screen.getAllByRole("radio");
+  expect(radios.map((r) => r.getAttribute("value"))).toEqual(["gain", "balance"]);
+  expect(screen.getByRole("radio", { name: /gain/i })).toBeChecked();
 });
 
 test("names the retention floor on the all range", () => {

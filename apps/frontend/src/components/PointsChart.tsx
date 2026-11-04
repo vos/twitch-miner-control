@@ -24,12 +24,13 @@ const LABEL: Record<RangeKey, (ts: number) => string> = {
 const dateLabel = (ts: number, range: RangeKey) => LABEL[range](ts);
 
 /**
- * One channel's balance over time, and the gains that moved it.
+ * One channel's gains over time, and the balance they moved.
  *
- * Two views over one series. The balance answers "where am I", but it is
- * nearly flat at most zooms -- a channel earning steadily draws a line
- * that barely leaves its own axis. The gain view differences it, which is
- * where the answer to "when was this channel actually earning" lives.
+ * Two views over one series, gain first. The balance answers "where am
+ * I", but it is nearly flat at most zooms -- the larger the total, the
+ * less a day's earning moves it. The gain view differences it, which is
+ * where the answer to "when was this channel actually earning" lives,
+ * whatever the total.
  *
  * The area chart steps rather than slopes, and steps *after* each point:
  * point writes are change-only, so a balance holds until the next sample
@@ -44,7 +45,7 @@ export function PointsChart({ series, range, from, to, retentionFloor }: {
   to: number;
   retentionFloor: number | null;
 }) {
-  const [view, setView] = useState<"balance" | "gain">("balance");
+  const [view, setView] = useState<"balance" | "gain">("gain");
   const rows = bucketPoints(series, range, from, to);
 
   if (rows.length === 0) {
@@ -70,7 +71,7 @@ export function PointsChart({ series, range, from, to, retentionFloor }: {
         <SegmentedControl
           value={view}
           onChange={(value) => setView(value as "balance" | "gain")}
-          data={[{ value: "balance", label: "Balance" }, { value: "gain", label: "Gain" }]}
+          data={[{ value: "gain", label: "Gain" }, { value: "balance", label: "Balance" }]}
           size="xs"
           data-testid="points-chart-view"
         />
