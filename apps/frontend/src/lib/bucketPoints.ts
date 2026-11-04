@@ -3,6 +3,11 @@ import type { RangeKey } from "./detailRanges.js";
 export interface PointSample {
   ts: number;
   balance: number;
+  /** Present when the change to this balance happened while the app was
+   *  down: somewhere after this instant. */
+  unwatchedSince?: number;
+  /** That change: this balance less the one before it. */
+  unwatchedChange?: number;
 }
 
 export interface ChartRow {
@@ -65,7 +70,10 @@ function next(edge: number, unit: "hour" | "day"): number {
  * balance less the previous bucket's. The first bucket has no previous
  * one, so it measures from its own first sample -- the balance before
  * the window is not in the series, and treating the opening balance as
- * earnings would invent an enormous gain.
+ * earnings would invent an enormous gain. A change made during an outage
+ * that began before the bucket is left out of its gain -- the balance
+ * line still steps, because the balance did -- for the same reason: the
+ * bucket the app came back in did not earn it.
  */
 export function bucketPoints(
   series: PointSample[],
@@ -86,11 +94,16 @@ export function bucketPoints(
     // Every sample landing in this bucket; the last one wins, since the
     // bucket reports the balance in force when it closed.
     let balance = previous;
+    let undated = 0;
     while (index < inWindow.length && inWindow[index].ts < bound) {
-      balance = inWindow[index].balance;
+      const sample = inWindow[index];
+      balance = sample.balance;
+      if (sample.unwatchedSince !== undefined && sample.unwatchedSince < edge) {
+        undated += sample.unwatchedChange ?? 0;
+      }
       index += 1;
     }
-    rows.push({ ts: edge, balance, gain: balance - previous });
+    rows.push({ ts: edge, balance, gain: balance - previous - undated });
     previous = balance;
   }
   return rows;

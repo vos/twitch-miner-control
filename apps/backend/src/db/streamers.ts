@@ -61,6 +61,14 @@ export class Streamers {
     return row?.first_seen_ts ?? null;
   }
 
+  /** The most recent poll that saw this channel, or null if none has. */
+  lastSeen(login: string): number | null {
+    const row = this.db
+      .prepare("SELECT last_seen_ts FROM streamers WHERE login = ?")
+      .get(login) as { last_seen_ts: number | null } | undefined;
+    return row?.last_seen_ts ?? null;
+  }
+
   /**
    * Caches the avatar. Deliberately does not touch the sighting columns:
    * this runs on the profile pass, which is a different clock and is no

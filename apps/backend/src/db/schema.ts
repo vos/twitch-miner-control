@@ -1,4 +1,6 @@
 import Database from "better-sqlite3";
+import { OBSERVATION_GAP_MS } from "./history.js";
+import { dayKey, dayStart } from "../insights/days.js";
 
 export type Db = Database.Database;
 
@@ -10,7 +12,13 @@ export function openDb(path: string): Db {
       id       INTEGER PRIMARY KEY AUTOINCREMENT,
       streamer TEXT    NOT NULL,
       ts       INTEGER NOT NULL,
-      balance  INTEGER NOT NULL
+      balance  INTEGER NOT NULL,
+      -- Set when the change from the previous snapshot happened while
+      -- nothing was watching: the last watched moment before it, and by
+      -- how much. The change is somewhere in (unwatched_since, ts], so a
+      -- window or day only counts it if that whole stretch is inside.
+      unwatched_since  INTEGER,
+      unwatched_change INTEGER
     );
     CREATE INDEX IF NOT EXISTS idx_snapshots_streamer_ts
       ON point_snapshots (streamer, ts);
@@ -156,7 +164,150 @@ export function openDb(path: string): Db {
     );
   `);
   addEventColumns(db);
+  addPollSessions(db);
+  addUnwatchedColumns(db);
   return db;
+}
+
+/**
+ * A boot's first poll lands within this of the backend coming back: the
+ * window in which a session closed by the old rule was closed by the boot
+ * poll rather than by a poll that watched the stream end.
+ */
+const BOOT_POLL_SLACK_MS = 2 * 60_000;
+
+/**
+ * Creates poll_sessions -- when the backend was watching -- on a database
+ * that predates it, and repairs what its absence got wrong.
+ *
+ * Backfilled from miner_sessions, the closest record there is: the
+ * backend starts the miner with itself, so their uptimes largely agree.
+ * Where they do not, the backfill errs towards "not watched", which only
+ * ever renders as unknown rather than as a claim.
+ *
+ * The repair: stream sessions used to be closed at the first poll after
+ * a restart, so a stream that ended while the backend was down was
+ * recorded as live for the whole outage. A session ending in a gap
+ * between watched spans, or in the first two minutes after one, is moved
+ * back to where watching stopped before it -- but only if it had started
+ * by then. One that starts later was first seen after watching resumed,
+ * so a later poll really did watch it end.
+ */
+function addPollSessions(db: Db): void {
+  const exists = db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'poll_sessions'")
+    .get();
+  if (exists) return;
+  db.transaction(() => {
+    db.exec(`
+      -- When the state pass was getting answers from Twitch: one row per
+      -- unbroken stretch, extended by every poll. Outside these, "not
+      -- live" means "not watched", not "offline".
+      CREATE TABLE poll_sessions (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        start_ts INTEGER NOT NULL,
+        end_ts   INTEGER NOT NULL
+      );
+      CREATE INDEX idx_poll_sessions_end ON poll_sessions (end_ts);
+    `);
+    const miner = db
+      .prepare(
+        `SELECT start_ts AS start, COALESCE(end_ts, heartbeat) AS end
+           FROM miner_sessions ORDER BY start_ts ASC`,
+      )
+      .all() as { start: number; end: number }[];
+    const watched = mergeSpans(miner);
+    const insert = db.prepare("INSERT INTO poll_sessions (start_ts, end_ts) VALUES (?, ?)");
+    for (const span of watched) insert.run(span.start, span.end);
+
+    const sessions = db
+      .prepare("SELECT id, start_ts AS start, end_ts AS end FROM streamer_sessions WHERE end_ts IS NOT NULL")
+      .all() as { id: number; start: number; end: number }[];
+    const update = db.prepare("UPDATE streamer_sessions SET end_ts = ? WHERE id = ?");
+    for (const session of sessions) {
+      const end = lastWatchedBefore(watched, session.end);
+      if (end < session.end && end > session.start) update.run(end, session.id);
+    }
+  })();
+}
+
+/** Spans joined across gaps no longer than OBSERVATION_GAP_MS: a miner
+ *  bounced in seconds is not an outage. Input oldest first. */
+function mergeSpans(spans: { start: number; end: number }[]): { start: number; end: number }[] {
+  const out: { start: number; end: number }[] = [];
+  for (const span of spans) {
+    const last = out[out.length - 1];
+    if (last !== undefined && span.start - last.end <= OBSERVATION_GAP_MS) {
+      last.end = Math.max(last.end, span.end);
+    } else {
+      out.push({ ...span });
+    }
+  }
+  return out;
+}
+
+/**
+ * Adds point_snapshots' unwatched columns to a database that predates
+ * them, and marks what they would have marked.
+ *
+ * A snapshot whose time falls in a gap between watched spans, or in the
+ * first moments of one -- the boot poll -- records a change made while
+ * nothing was watching; History.recordPoints applies the same rule as
+ * snapshots are written. Rolled-up days that counted such a change are
+ * dropped so the next rollup writes them again without it. Their own
+ * snapshots are certain to still be there: the outage's previous
+ * snapshot is older and survived the prune.
+ */
+function addUnwatchedColumns(db: Db): void {
+  const existing = new Set(
+    (db.prepare("PRAGMA table_info(point_snapshots)").all() as { name: string }[])
+      .map((column) => column.name),
+  );
+  if (existing.has("unwatched_since")) return;
+  db.transaction(() => {
+    db.exec(`
+      ALTER TABLE point_snapshots ADD COLUMN unwatched_since INTEGER;
+      ALTER TABLE point_snapshots ADD COLUMN unwatched_change INTEGER;
+    `);
+    const watched = mergeSpans(db
+      .prepare("SELECT start_ts AS start, end_ts AS end FROM poll_sessions ORDER BY start_ts")
+      .all() as { start: number; end: number }[]);
+    const snapshots = db
+      .prepare("SELECT id, streamer, ts, balance FROM point_snapshots ORDER BY streamer, ts, id")
+      .all() as { id: number; streamer: string; ts: number; balance: number }[];
+    const mark = db.prepare(
+      "UPDATE point_snapshots SET unwatched_since = ?, unwatched_change = ? WHERE id = ?",
+    );
+    const dropDay = db.prepare("DELETE FROM daily_points WHERE day = ?");
+    for (let i = 1; i < snapshots.length; i += 1) {
+      const prev = snapshots[i - 1];
+      const cur = snapshots[i];
+      if (prev.streamer !== cur.streamer) continue;
+      const last = lastWatchedBefore(watched, cur.ts);
+      if (last === cur.ts || last === -Infinity) continue;
+      const since = Math.max(prev.ts, last);
+      if (cur.ts - since <= OBSERVATION_GAP_MS) continue;
+      mark.run(since, cur.balance - prev.balance, cur.id);
+      const day = dayKey(cur.ts);
+      if (since < dayStart(day)) dropDay.run(day);
+    }
+  })();
+}
+
+/**
+ * Where a session closed at `end` really stopped being watched: `end`
+ * itself if it falls well inside a watched span, otherwise the end of the
+ * span before, or `-Infinity` when there is none.
+ */
+function lastWatchedBefore(watched: { start: number; end: number }[], end: number): number {
+  let before = -Infinity;
+  for (const span of watched) {
+    if (span.start - BOOT_POLL_SLACK_MS > end) break;
+    if (end <= span.start + BOOT_POLL_SLACK_MS) return before;
+    if (end <= span.end) return end;
+    before = span.end;
+  }
+  return before;
 }
 
 /**

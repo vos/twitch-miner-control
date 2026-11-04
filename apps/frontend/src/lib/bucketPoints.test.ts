@@ -111,3 +111,29 @@ test("a day bucket across a DST change still starts at midnight", () => {
   expect(rows.every((r) => new Date(r.ts).getHours() === 0)).toBe(true);
   expect(rows).toHaveLength(4);
 });
+
+test("a bucket's gain leaves out what arrived across an outage begun before it", () => {
+  // Down from the 14th 22:00 to the 16th 09:00: the balance still steps
+  // up on the 16th, but the 16th did not earn it.
+  const rows = bucketPoints(
+    [
+      { ts: at(14, 21), balance: 100 },
+      { ts: at(16, 9), balance: 900, unwatchedSince: at(14, 22), unwatchedChange: 800 },
+      { ts: at(16, 10), balance: 950 },
+    ],
+    "7d", at(10, 0), at(16, 12),
+  );
+  expect(rows.map((r) => r.balance)).toEqual([100, 100, 950]);
+  expect(rows.map((r) => r.gain)).toEqual([0, 0, 50]);
+});
+
+test("an outage inside one bucket still counts towards it", () => {
+  const rows = bucketPoints(
+    [
+      { ts: at(16, 1), balance: 100 },
+      { ts: at(16, 9), balance: 900, unwatchedSince: at(16, 2), unwatchedChange: 800 },
+    ],
+    "7d", at(10, 0), at(16, 12),
+  );
+  expect(rows.map((r) => r.gain)).toEqual([800]);
+});

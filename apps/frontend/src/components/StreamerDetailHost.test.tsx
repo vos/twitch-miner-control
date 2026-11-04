@@ -14,7 +14,7 @@ const snapshot = {
 
 const empty = {
   series: [], events: [], sessions: [],
-  coverage: { live: [], mined: [] }, firstSeen: null, retentionFloor: null,
+  coverage: { live: [], mined: [], observed: [] }, firstSeen: null, retentionFloor: null,
   gained: null, gainedSince: null,
 };
 

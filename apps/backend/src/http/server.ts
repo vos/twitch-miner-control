@@ -1286,6 +1286,9 @@ export function buildServer(deps: ServerDeps): AppServer {
         coverage: {
           live: clip(liveSpans, Math.max(floor, from), to),
           mined: clip(intersect(liveSpans, minerSpans), Math.max(floor, from), to),
+          // When we were looking at all. Outside these, no live band means
+          // "not watched", not "offline".
+          observed: clip(deps.history.observedSpans(from, Date.now()), Math.max(floor, from), to),
         },
         firstSeen,
         // The oldest sample that survived pruning, so the client can say
@@ -1315,6 +1318,9 @@ export function buildServer(deps: ServerDeps): AppServer {
         since,
         now,
         spans: clip(deps.history.streamerSpans(login.data, since), since, now),
+        // An hour with no live span scores as "not live" only if we were
+        // watching through it; see bucketSchedule.
+        observed: clip(deps.history.observedSpans(since, now), since, now),
       };
     });
 

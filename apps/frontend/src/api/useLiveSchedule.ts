@@ -5,6 +5,8 @@ export interface ScheduleResponse {
   since: number;
   now: number;
   spans: Array<{ start: number; end: number }>;
+  /** When the backend was watching; see bucketSchedule. */
+  observed: Array<{ start: number; end: number }>;
 }
 
 /**
@@ -31,7 +33,9 @@ export function useLiveSchedule(login: string | null): {
         if (!live) return;
         // Checked rather than trusted: a body without spans would throw
         // inside the grid and take the whole dialog down with it.
-        if (!Array.isArray(body?.spans)) throw new Error("malformed schedule");
+        if (!Array.isArray(body?.spans) || !Array.isArray(body?.observed)) {
+          throw new Error("malformed schedule");
+        }
         setData(body);
       })
       .catch((cause: unknown) => {

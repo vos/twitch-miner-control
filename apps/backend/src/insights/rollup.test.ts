@@ -65,3 +65,22 @@ test("rolled-up days survive the prune that follows", () => {
 test("nothing recorded, nothing to roll", () => {
   expect(rollupDays({ history, daily }, at(16, 12))).toBe(0);
 });
+
+test("points that arrived across an outage from an earlier day are not that day's", () => {
+  // Watched on the 14th, down until the 16th 09:00: the jump is the
+  // 16th's first snapshot, but it was earned somewhere in the outage.
+  history.observe(at(14, 10));
+  history.recordPoints("alpha", 100, at(14, 11));
+  history.observe(at(14, 12));
+  history.recordPoints("alpha", 900, at(16, 9));
+  history.observe(at(16, 9));
+  history.recordPoints("alpha", 950, at(16, 9, 5));
+  expect(earnedByStreamer(history, at(16, 0), at(17, 0))).toEqual(new Map([["alpha", 50]]));
+});
+
+test("an outage inside one day still counts towards it", () => {
+  history.observe(at(16, 1));
+  history.recordPoints("alpha", 100, at(16, 1));
+  history.recordPoints("alpha", 900, at(16, 9));
+  expect(earnedByStreamer(history, at(16, 0), at(17, 0))).toEqual(new Map([["alpha", 800]]));
+});

@@ -8,6 +8,8 @@ const HOUR = 3_600_000;
 // at local midnight, so a real clock read just after midnight would move
 // them onto yesterday's row.
 const NOW = new Date(2026, 8, 16, 12).getTime();
+/** Watched throughout: every test below that is not about tracking. */
+const WATCHED = [{ start: 0, end: null }];
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -21,7 +23,7 @@ test("renders one row per day the channel streamed", () => {
   const dayAgo = (n: number) => new Date(2026, 8, 16 - n, 10).getTime();
   renderApp(
     <CoverageTimeline
-      coverage={{
+      coverage={{ observed: WATCHED,
         live: [0, 1, 2].map((n) => ({ start: dayAgo(n), end: dayAgo(n) + HOUR })),
         mined: [],
       }}
@@ -34,7 +36,7 @@ test("renders one row per day the channel streamed", () => {
 test("draws a band for a stream", () => {
   renderApp(
     <CoverageTimeline
-      coverage={{ live: [{ start: NOW - 3 * HOUR, end: NOW - HOUR }], mined: [] }}
+      coverage={{ observed: WATCHED, live: [{ start: NOW - 3 * HOUR, end: NOW - HOUR }], mined: [] }}
       days={1}
     />,
   );
@@ -44,7 +46,7 @@ test("draws a band for a stream", () => {
 test("draws the mined stretch over the live one", () => {
   renderApp(
     <CoverageTimeline
-      coverage={{
+      coverage={{ observed: WATCHED,
         live: [{ start: NOW - 3 * HOUR, end: NOW }],
         mined: [{ start: NOW - HOUR, end: NOW }],
       }}
@@ -57,7 +59,7 @@ test("draws the mined stretch over the live one", () => {
 test("reports mined against live hours for the day", () => {
   renderApp(
     <CoverageTimeline
-      coverage={{
+      coverage={{ observed: WATCHED,
         live: [{ start: NOW - 4 * HOUR, end: NOW }],
         mined: [{ start: NOW - HOUR, end: NOW }],
       }}
@@ -74,7 +76,7 @@ test("a lone dark day between two streaming ones keeps its row", () => {
   const at = (n: number) => new Date(2026, 8, 16 - n, 10).getTime();
   renderApp(
     <CoverageTimeline
-      coverage={{
+      coverage={{ observed: WATCHED,
         live: [{ start: at(0), end: at(0) + HOUR }, { start: at(2), end: at(2) + HOUR }],
         mined: [],
       }}
@@ -90,7 +92,7 @@ test("a run of dark days collapses into one line", () => {
   const at = (n: number) => new Date(2026, 8, 16 - n, 10).getTime();
   renderApp(
     <CoverageTimeline
-      coverage={{
+      coverage={{ observed: WATCHED,
         live: [{ start: at(0), end: at(0) + HOUR }, { start: at(5), end: at(5) + HOUR }],
         mined: [],
       }}
@@ -102,7 +104,7 @@ test("a run of dark days collapses into one line", () => {
 });
 
 test("a channel that never streamed says so instead of drawing a strip", () => {
-  renderApp(<CoverageTimeline coverage={{ live: [], mined: [] }} days={7} />);
+  renderApp(<CoverageTimeline coverage={{ observed: WATCHED, live: [], mined: [] }} days={7} />);
   expect(screen.getByTestId("coverage-empty")).toBeInTheDocument();
   expect(screen.queryByTestId("coverage-day")).toBeNull();
 });
@@ -113,7 +115,7 @@ test("the mined band is dimmed below the full success green", () => {
   // beneath it, or the mined/live comparison stops reading.
   renderApp(
     <CoverageTimeline
-      coverage={{
+      coverage={{ observed: WATCHED,
         live: [{ start: NOW - 3 * HOUR, end: NOW }],
         mined: [{ start: NOW - 3 * HOUR, end: NOW }],
       }}
@@ -130,7 +132,7 @@ test("the mined band is dimmed below the full success green", () => {
 test("hovering a day opens a card with its live stretches and coverage", () => {
   renderApp(
     <CoverageTimeline
-      coverage={{
+      coverage={{ observed: WATCHED,
         live: [{ start: NOW - 4 * HOUR, end: NOW - 2 * HOUR }, { start: NOW - HOUR, end: null }],
         mined: [{ start: NOW - 3 * HOUR, end: NOW - 2 * HOUR }],
       }}
@@ -159,7 +161,7 @@ test("a stretch cut at midnight ends at 24:00, not 00:00", () => {
   const yesterday22 = new Date(2026, 8, 15, 22).getTime();
   renderApp(
     <CoverageTimeline
-      coverage={{ live: [{ start: yesterday22, end: yesterday22 + 4 * HOUR }], mined: [] }}
+      coverage={{ observed: WATCHED, live: [{ start: yesterday22, end: yesterday22 + 4 * HOUR }], mined: [] }}
       days={2}
     />,
   );
@@ -171,7 +173,7 @@ test("a stretch cut at midnight ends at 24:00, not 00:00", () => {
 test("the pointer's position marks the time under it", () => {
   renderApp(
     <CoverageTimeline
-      coverage={{
+      coverage={{ observed: WATCHED,
         live: [{ start: NOW - 4 * HOUR, end: NOW }],
         mined: [{ start: NOW - 2 * HOUR, end: NOW }],
       }}
@@ -192,4 +194,53 @@ test("the pointer's position marks the time under it", () => {
 
   fireEvent.mouseLeave(track);
   expect(screen.queryByTestId("coverage-cursor")).toBeNull();
+});
+
+test("days the app was not running collapse as not tracked, not dark", () => {
+  // The bug: a strip saying "4 days dark" for days nobody was watching.
+  const at = (n: number) => new Date(2026, 8, 16 - n, 10).getTime();
+  renderApp(
+    <CoverageTimeline
+      coverage={{
+        live: [{ start: at(0), end: at(0) + HOUR }, { start: at(5), end: at(5) + HOUR }],
+        mined: [],
+        observed: [
+          { start: at(5), end: at(5) + 2 * HOUR },
+          { start: at(0) - HOUR, end: null },
+        ],
+      }}
+      days={7}
+    />,
+  );
+  expect(screen.getByTestId("coverage-gap")).toHaveTextContent("4 days not tracked");
+});
+
+test("the time under the pointer reads not tracked where nobody was watching", () => {
+  // Watched only from 10:00; 09:00 is neither live nor seen offline.
+  renderApp(
+    <CoverageTimeline
+      coverage={{
+        live: [{ start: NOW - HOUR, end: NOW }],
+        mined: [],
+        observed: [{ start: NOW - 2 * HOUR, end: null }],
+      }}
+      days={1}
+    />,
+  );
+  const track = screen.getByTestId("coverage-track");
+  track.getBoundingClientRect = () =>
+    ({ left: 0, width: 240, top: 0, height: 10, right: 240, bottom: 10 }) as DOMRect;
+  fireEvent.mouseEnter(track);
+  fireEvent.mouseMove(track, { clientX: 90, clientY: 5 });
+  expect(screen.getByTestId("coverage-card-now")).toHaveTextContent("not tracked");
+  fireEvent.mouseMove(track, { clientX: 105, clientY: 5 }); // 10:30
+  expect(screen.getByTestId("coverage-card-now")).toHaveTextContent("offline");
+  // Midnight to 10:00 unwatched.
+  expect(screen.getByTestId("coverage-card-untracked")).toHaveTextContent("10h");
+  expect(screen.getAllByTestId("observed-band")).toHaveLength(1);
+});
+
+test("a window the app never watched says so rather than claiming no streams", () => {
+  renderApp(<CoverageTimeline coverage={{ live: [], mined: [], observed: [] }} days={7} />);
+  expect(screen.getByTestId("coverage-empty")).toHaveTextContent("Not tracked in this window");
 });

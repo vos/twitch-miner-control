@@ -9,7 +9,8 @@ export interface StreamerDetail {
   series: PointSample[];
   events: { ts: number; type: string; message: string | null; earned?: number | null }[];
   sessions: DetailSession[];
-  coverage: { live: Span[]; mined: Span[] };
+  /** `observed`: when the backend was watching at all. */
+  coverage: { live: Span[]; mined: Span[]; observed: Span[] };
   /**
    * Points gained over the requested window -- the closing balance less
    * the balance in force at its start. Null when there is no earlier

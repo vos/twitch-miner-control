@@ -26,7 +26,7 @@ function stubFetch(over: Record<string, unknown> = {}) {
   vi.stubGlobal("fetch", vi.fn(async () => ({
     ok: true, status: 200, json: async () => ({
       series: [], events: [], sessions: [],
-      coverage: { live: [], mined: [] }, firstSeen: null, retentionFloor: null,
+      coverage: { live: [], mined: [], observed: [] }, firstSeen: null, retentionFloor: null,
       gained: null, gainedSince: null, ...over,
     }),
   })));
@@ -40,7 +40,7 @@ function stubFetchPerRange(gainForSpan: (spanMs: number) => number) {
     return {
       ok: true, status: 200, json: async () => ({
         series: [], events: [], sessions: [],
-        coverage: { live: [], mined: [] }, firstSeen: null, retentionFloor: null,
+        coverage: { live: [], mined: [], observed: [] }, firstSeen: null, retentionFloor: null,
         gained: gainForSpan(to - from), gainedSince: null,
       }),
     };
@@ -332,10 +332,10 @@ test("the history view ends with when the channel is usually live", async () => 
   vi.stubGlobal("fetch", vi.fn(async (url: string) => ({
     ok: true, status: 200,
     json: async () => (url.includes("/schedule")
-      ? { since: now - 3 * 7 * 86_400_000, now, spans: [] }
+      ? { since: now - 3 * 7 * 86_400_000, now, spans: [], observed: [] }
       : {
           series: [], events: [], sessions: [],
-          coverage: { live: [], mined: [] }, firstSeen: null, retentionFloor: null,
+          coverage: { live: [], mined: [], observed: [] }, firstSeen: null, retentionFloor: null,
           gained: null, gainedSince: null,
         }),
   })));
@@ -359,11 +359,11 @@ test("a range change keeps the old history on screen, dimmed, until the new one 
   let answer: (() => void) | null = null;
   const body = {
     series: [], events: [], sessions: [],
-    coverage: { live: [], mined: [] }, firstSeen: null, retentionFloor: null,
+    coverage: { live: [], mined: [], observed: [] }, firstSeen: null, retentionFloor: null,
     gained: null, gainedSince: null,
   };
   vi.stubGlobal("fetch", vi.fn((url: string) => {
-    const reply = { ok: true, status: 200, json: async () => (url.includes("/schedule") ? { since: 0, now: 0, spans: [] } : body) };
+    const reply = { ok: true, status: 200, json: async () => (url.includes("/schedule") ? { since: 0, now: 0, spans: [], observed: [] } : body) };
     // The first history request answers at once; the next waits.
     if (url.startsWith("/api/history") && answer === null) {
       answer = () => {};
@@ -392,13 +392,13 @@ test("while a new range loads, the gain does not show the old range's figure", a
   let answer: (() => void) | null = null;
   const body = (gained: number) => ({
     series: [], events: [], sessions: [],
-    coverage: { live: [], mined: [] }, firstSeen: null, retentionFloor: null,
+    coverage: { live: [], mined: [], observed: [] }, firstSeen: null, retentionFloor: null,
     gained, gainedSince: null,
   });
   let first = true;
   vi.stubGlobal("fetch", vi.fn((url: string) => {
     if (url.includes("/schedule")) {
-      return Promise.resolve({ ok: true, status: 200, json: async () => ({ since: 0, now: 0, spans: [] }) });
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ since: 0, now: 0, spans: [], observed: [] }) });
     }
     if (first) {
       first = false;

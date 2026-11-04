@@ -18,11 +18,14 @@ const MIN_WEEKS = 2;
 
 const pad = (hour: number) => `${String(hour % 24).padStart(2, "0")}:00`;
 
-/** "Tuesdays 20:00–21:00 · live 9 of 12 weeks". */
+/** "Tuesdays 20:00–21:00 · live 9 of 12 weeks", out of the weeks we can
+ *  score -- an hour the app never watched has none. */
 function describe(index: number, live: number, of: number): string {
   const day = Math.floor(index / 24);
   const hour = index % 24;
-  return `${DAYS_PLURAL[day]} ${pad(hour)}–${pad(hour + 1)} · live ${live} of ${of} week${of === 1 ? "" : "s"}`;
+  const when = `${DAYS_PLURAL[day]} ${pad(hour)}–${pad(hour + 1)}`;
+  if (of === 0) return `${when} · not tracked`;
+  return `${when} · live ${live} of ${of} week${of === 1 ? "" : "s"}`;
 }
 
 /**
@@ -36,7 +39,7 @@ export function LiveSchedule({ data, error }: {
   data: ScheduleResponse | null;
   error: string | null;
 }) {
-  const schedule = data === null ? null : bucketSchedule(data.spans, data.since, data.now);
+  const schedule = data === null ? null : bucketSchedule(data.spans, data.since, data.now, data.observed);
   const drawn = error === null && schedule !== null && schedule.weeks >= MIN_WEEKS;
   // The window actually covered, which is less than twelve weeks for a
   // channel tracked for less. Named only once there is a grid to name it for.

@@ -1,3 +1,5 @@
+import type { PointSample } from "./bucketPoints.js";
+
 export interface Span {
   start: number;
   /** Null while still running; resolved against `now` when read. */
@@ -20,8 +22,12 @@ export interface CoverageDay {
   dayEnd: number;
   live: Band[];
   mined: Band[];
+  /** When the backend was watching. Outside these, no live band means
+   *  "not watched", not "offline". */
+  observed: Band[];
   liveMs: number;
   minedMs: number;
+  observedMs: number;
 }
 
 /** Local midnight `offset` calendar days from the one at or before `ts`.
@@ -63,7 +69,8 @@ function bandsFor(spans: Span[], dayStart: number, now: number): {
 }
 
 /**
- * Splits live and mined spans into per-day bands for the coverage strip.
+ * Splits live, mined and watched spans into per-day bands for the
+ * coverage strip.
  *
  * A stream crossing midnight is split, appearing on both days -- the
  * strip is a calendar, so a span has to be cut at the boundary rather
@@ -76,19 +83,23 @@ export function coverageRows(
   mined: Span[],
   days: number,
   now: number,
+  observed: Span[],
 ): CoverageDay[] {
   const rows: CoverageDay[] = [];
   for (let i = days - 1; i >= 0; i -= 1) {
     const dayStart = midnight(now, -i);
     const liveDay = bandsFor(live, dayStart, now);
     const minedDay = bandsFor(mined, dayStart, now);
+    const observedDay = bandsFor(observed, dayStart, now);
     rows.push({
       dayStart,
       dayEnd: midnight(dayStart, 1),
       live: liveDay.bands,
       mined: minedDay.bands,
+      observed: observedDay.bands,
       liveMs: liveDay.ms,
       minedMs: minedDay.ms,
+      observedMs: observedDay.ms,
     });
   }
   return rows;
@@ -119,10 +130,27 @@ export function dayStretches(day: CoverageDay): Stretch[] {
   });
 }
 
-/** Whether the channel was live, and whether we were mining, at `ts`. */
-export function stateAt(day: CoverageDay, ts: number): { live: boolean; mined: boolean } {
+/** Whether the channel was live, whether we were mining, and whether we
+ *  were watching at all, at `ts`. */
+export function stateAt(
+  day: CoverageDay,
+  ts: number,
+): { live: boolean; mined: boolean; observed: boolean } {
   const inside = (b: Band) => ts >= b.start && ts < b.end;
-  return { live: day.live.some(inside), mined: day.mined.some(inside) };
+  return {
+    live: day.live.some(inside),
+    mined: day.mined.some(inside),
+    observed: day.observed.some(inside),
+  };
+}
+
+/** What the hover card says about one instant. Live is reported even when
+ *  we were not watching: Twitch dates a stream from its own start, so the
+ *  hours before we arrived are known to be live. Not-live is only
+ *  "offline" while we were watching. */
+export function stateLabel(state: { live: boolean; mined: boolean; observed: boolean }): string {
+  if (state.live) return state.mined ? "live · mining" : "live · missed";
+  return state.observed ? "offline" : "not tracked";
 }
 
 /**
@@ -132,25 +160,37 @@ export function stateAt(day: CoverageDay, ts: number): { live: boolean; mined: b
  * the fetched window, and without a balance in force at the start there
  * is nothing honest to subtract from -- the first sample inside the day
  * already carries its own gain.
+ *
+ * A change made during an outage that began before `from` is left out:
+ * the app was down, and the day it came back cannot claim those points.
  */
 export function pointsBetween(
-  series: { ts: number; balance: number }[],
+  series: PointSample[],
   from: number,
   to: number,
 ): number | null {
   let opening: number | null = null;
   let closing: number | null = null;
+  let undated = 0;
   for (const s of series) {
     if (s.ts <= from) opening = s.balance;
     if (s.ts <= to) closing = s.balance;
+    if (s.ts > from && s.ts <= to && s.unwatchedSince !== undefined && s.unwatchedSince < from) {
+      undated += s.unwatchedChange ?? 0;
+    }
   }
-  return opening === null || closing === null ? null : closing - opening;
+  return opening === null || closing === null ? null : closing - opening - undated;
 }
 
-/** A rendered row: either one day, or a stretch of days with no stream. */
+/**
+ * A rendered row: either one day, or a stretch of days with no stream.
+ * A gap is `dark` when we were watching and saw nothing, `untracked` when
+ * we were not watching at all -- the app was down, so whether the channel
+ * streamed is unknown.
+ */
 export type CoverageEntry =
   | { kind: "day"; day: CoverageDay }
-  | { kind: "gap"; days: number; from: number; to: number };
+  | { kind: "gap"; reason: "dark" | "untracked"; days: number; from: number; to: number };
 
 /**
  * Minimum consecutive quiet days before they are collapsed into one line.
@@ -174,12 +214,15 @@ const MIN_GAP = 2;
  * stream to describe -- and an interior run becomes one line that says
  * how long it was. The gap stays visible and stops costing a row a day.
  *
- * Quiet means `liveMs === 0`: the channel did not stream at all. A day it
- * streamed and we mined none of is emphatically NOT quiet -- that row is
- * the whole point of the block.
+ * Quiet means `liveMs === 0`: no stream we know of. A day it streamed
+ * and we mined none of is emphatically NOT quiet -- that row is the whole
+ * point of the block. A quiet day we never watched is quiet for a
+ * different reason, so runs are split by kind: "dark" says the channel
+ * did not stream, which only a watched day can say.
  */
 export function collapseQuietDays(rows: CoverageDay[]): CoverageEntry[] {
   const active = rows.map((r) => r.liveMs > 0);
+  const reason = (r: CoverageDay) => (r.observedMs > 0 ? "dark" : "untracked");
   const first = active.indexOf(true);
   // No day in the window saw a stream: the caller says so itself rather
   // than rendering a single gap line describing the entire range.
@@ -192,13 +235,15 @@ export function collapseQuietDays(rows: CoverageDay[]): CoverageEntry[] {
       out.push({ kind: "day", day: rows[i] });
       continue;
     }
-    // A run of quiet days, bounded by the active days on either side --
-    // `last` guarantees there is one ahead, so this never runs off.
+    // A run of quiet days of one kind, bounded by an active day or a day
+    // of the other kind -- `last` guarantees an active one ahead, so this
+    // never runs off.
+    const kind = reason(rows[i]);
     let end = i;
-    while (!active[end + 1]) end += 1;
+    while (!active[end + 1] && reason(rows[end + 1]) === kind) end += 1;
     const days = end - i + 1;
     if (days >= MIN_GAP) {
-      out.push({ kind: "gap", days, from: rows[i].dayStart, to: rows[end].dayStart });
+      out.push({ kind: "gap", reason: kind, days, from: rows[i].dayStart, to: rows[end].dayStart });
     } else {
       for (let j = i; j <= end; j += 1) out.push({ kind: "day", day: rows[j] });
     }

@@ -8,17 +8,31 @@ export interface RollupDeps {
   daily: DailyPoints;
 }
 
-/** Each streamer's points earned in `[fromTs, toTs)`, for streamers with a snapshot in it. */
+/**
+ * Each streamer's points earned in `[fromTs, toTs)`, for streamers with a
+ * snapshot in it.
+ *
+ * A snapshot ending an outage that began before `fromTs` restarts the
+ * count from its own balance: the change it carries was earned while the
+ * app was down, at some time this window cannot claim (see
+ * History.recordPoints). An outage wholly inside the window still counts.
+ */
 export function earnedByStreamer(history: History, fromTs: number, toTs: number): Map<string, number> {
-  const balances = new Map<string, number[]>();
+  const runs = new Map<string, number[][]>();
   for (const sample of history.samplesBetween(fromTs, toTs)) {
-    const list = balances.get(sample.streamer) ?? [];
-    list.push(sample.balance);
-    balances.set(sample.streamer, list);
+    const list = runs.get(sample.streamer) ?? [[]];
+    const undated = sample.unwatchedSince !== null && sample.unwatchedSince < fromTs;
+    if (undated) list.push([]);
+    list[list.length - 1].push(sample.balance);
+    runs.set(sample.streamer, list);
   }
   const out = new Map<string, number>();
-  for (const [streamer, list] of balances) {
-    out.set(streamer, earnedFor(history.balanceBefore(streamer, fromTs), list));
+  for (const [streamer, [first, ...rest]] of runs) {
+    const earned = rest.reduce(
+      (sum, run) => sum + earnedFor(null, run),
+      earnedFor(history.balanceBefore(streamer, fromTs), first),
+    );
+    out.set(streamer, earned);
   }
   return out;
 }

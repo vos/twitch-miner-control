@@ -4,7 +4,7 @@ import { useStreamerDetail } from "./useStreamerDetail.js";
 
 const EMPTY = {
   series: [], events: [], sessions: [],
-  coverage: { live: [], mined: [] },
+  coverage: { live: [], mined: [], observed: [] },
   firstSeen: null, retentionFloor: null,
 };
 

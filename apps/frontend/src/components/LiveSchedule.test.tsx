@@ -20,6 +20,7 @@ const data = {
     { start: at(15, 20, 0), end: at(15, 20, 30) },
     { start: at(9, 20, 0), end: at(9, 20, 30) },
   ],
+  observed: [{ start: at(7, 0), end: at(21, 0) }],
 };
 
 afterEach(() => vi.useRealTimers());

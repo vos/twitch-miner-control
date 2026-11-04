@@ -2,7 +2,7 @@ import { Divider, Group, Stack, Text, Tooltip } from "@mantine/core";
 import { useState, type MouseEvent } from "react";
 import type { PointSample } from "../lib/bucketPoints.js";
 import {
-  collapseQuietDays, coverageRows, dayStretches, pointsBetween, stateAt,
+  collapseQuietDays, coverageRows, dayStretches, pointsBetween, stateAt, stateLabel,
   type CoverageDay, type Span,
 } from "../lib/coverageRows.js";
 import { formatClock } from "../lib/formatClock.js";
@@ -28,6 +28,14 @@ const TRACK_HEIGHT = 10;
  */
 const MINED_OPACITY = 0.75;
 
+/**
+ * The track's two background tones. Watched-and-offline keeps the tone
+ * the whole track used to have; time nobody was watching sits further
+ * back, so "offline" is only ever drawn where it was actually seen.
+ */
+const WATCHED_OPACITY = 0.35;
+const UNWATCHED_OPACITY = 0.1;
+
 const nf = new Intl.NumberFormat("en-US");
 const weekday = new Intl.DateTimeFormat(undefined,
   { weekday: "short", month: "short", day: "numeric" });
@@ -49,14 +57,14 @@ function endLabel(end: number, dayEnd: number): string {
  * a Gantt row, not a plot.
  */
 export function CoverageTimeline({ coverage, days, series = [] }: {
-  coverage: { live: Span[]; mined: Span[] };
+  coverage: { live: Span[]; mined: Span[]; observed: Span[] };
   days: number;
   /** Balance samples, for the points a day earned on its hover card. */
   series?: PointSample[];
 }) {
-  const entries = collapseQuietDays(
-    coverageRows(coverage.live, coverage.mined, days, Date.now()),
-  );
+  const rows = coverageRows(coverage.live, coverage.mined, days, Date.now(), coverage.observed);
+  const entries = collapseQuietDays(rows);
+  const watchedAtAll = rows.some((r) => r.observedMs > 0);
 
   return (
     <Stack gap="xs">
@@ -69,7 +77,9 @@ export function CoverageTimeline({ coverage, days, series = [] }: {
 
       {entries.length === 0 && (
         <Text size="xs" c="dimmed" data-testid="coverage-empty">
-          This channel has not streamed in this window.
+          {watchedAtAll
+            ? "This channel has not streamed in this window."
+            : "Not tracked in this window: the app was not running."}
         </Text>
       )}
 
@@ -77,7 +87,7 @@ export function CoverageTimeline({ coverage, days, series = [] }: {
         <Group key={entry.from} gap="sm" wrap="nowrap" data-testid="coverage-gap">
           <div className={classes.gapRule} />
           <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>
-            {entry.days} days dark
+            {entry.days} days {entry.reason === "dark" ? "dark" : "not tracked"}
           </Text>
           <div className={classes.gapRule} />
         </Group>
@@ -131,8 +141,20 @@ function DayRow({ day, series }: { day: CoverageDay; series: PointSample[] }) {
           >
             <rect
               x={0} y={0} width={TRACK_WIDTH} height={TRACK_HEIGHT}
-              fill="var(--tw-border)" fillOpacity={0.35} rx={1}
+              fill="var(--tw-border)" fillOpacity={UNWATCHED_OPACITY} rx={1}
             />
+            {day.observed.map((band, i) => (
+              <rect
+                key={`observed-${i}`}
+                data-testid="observed-band"
+                x={band.startFraction * TRACK_WIDTH}
+                y={0}
+                width={(band.endFraction - band.startFraction) * TRACK_WIDTH}
+                height={TRACK_HEIGHT}
+                fill="var(--tw-border)"
+                fillOpacity={WATCHED_OPACITY}
+              />
+            ))}
             {day.live.map((band, i) => (
               <rect
                 key={`live-${i}`}
@@ -206,7 +228,9 @@ function DayCard({ day, series, cursor }: {
   const at = cursor === null ? null : day.dayStart + cursor * (day.dayEnd - day.dayStart);
   const state = at === null ? null : stateAt(day, at);
   const coverage = day.liveMs === 0 ? null : Math.min(1, day.minedMs / day.liveMs);
-  const points = pointsBetween(series, day.dayStart, Math.min(day.dayEnd, Date.now()));
+  const until = Math.min(day.dayEnd, Date.now());
+  const points = pointsBetween(series, day.dayStart, until);
+  const untrackedMs = Math.max(0, until - day.dayStart - day.observedMs);
 
   return (
     <Stack gap={6} w={260} data-testid="coverage-card">
@@ -215,9 +239,7 @@ function DayCard({ day, series, cursor }: {
         {at !== null && state !== null && (
           <Group gap={6} wrap="nowrap" data-testid="coverage-card-now">
             <Text size="xs" ff="monospace">{formatClock(at)}</Text>
-            <Text size="xs" c="dimmed">
-              {!state.live ? "offline" : state.mined ? "live · mining" : "live · missed"}
-            </Text>
+            <Text size="xs" c="dimmed">{stateLabel(state)}</Text>
           </Group>
         )}
       </Group>
@@ -262,6 +284,13 @@ function DayCard({ day, series, cursor }: {
           </Text>
         )}
       </Group>
+      {/* Under a minute is a restart's few seconds, not an outage. */}
+      {untrackedMs >= 60_000 && (
+        <Group justify="space-between" wrap="nowrap" data-testid="coverage-card-untracked">
+          <Text size="xs" c="dimmed">Not tracked</Text>
+          <Text size="xs" c="dimmed">{formatWorkedMinutes(untrackedMs)}</Text>
+        </Group>
+      )}
       {points !== null && points !== 0 && (
         <Group justify="space-between" wrap="nowrap" data-testid="coverage-card-points">
           <Text size="xs" c="dimmed">Points</Text>

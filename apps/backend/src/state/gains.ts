@@ -1,7 +1,7 @@
 import type { History, PointSample } from "../db/history.js";
 
 /** The subset of History a gain window reads. */
-type GainSource = Pick<History, "earliestSample" | "balanceAt">;
+type GainSource = Pick<History, "earliestSample" | "balanceAt" | "undatedChange">;
 
 /**
  * The baseline a gain is measured from, plus the moment it describes.
@@ -23,6 +23,11 @@ type GainSource = Pick<History, "earliestSample" | "balanceAt">;
  * tick would differ from the last and wake every SSE client with a
  * payload nothing actually changed in.
  *
+ * The baseline is raised by whatever the balance did during an outage
+ * that began before it (History.undatedChange), so `closing - balance`
+ * leaves those points out: they were earned while the app was down, at
+ * a time no window starting after the outage began can claim.
+ *
  * Shared by the dashboard's gained24h and the detail dialog's per-range
  * gain. One implementation deliberately: the two figures sit on screen
  * together when the dialog is open over the card, and a second copy of
@@ -38,9 +43,14 @@ export function gainWindow(
   if (earliest === null || earliest.ts >= now) return null;
   if (earliest.ts <= from) {
     const past = history.balanceAt(username, from);
-    if (past !== null) return { ts: null, balance: past };
+    if (past !== null) {
+      return { ts: null, balance: past + history.undatedChange(username, from, now) };
+    }
   }
-  return earliest;
+  return {
+    ts: earliest.ts,
+    balance: earliest.balance + history.undatedChange(username, earliest.ts, now),
+  };
 }
 
 /**

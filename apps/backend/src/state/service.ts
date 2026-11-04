@@ -637,13 +637,12 @@ export class StateService extends EventEmitter {
       const dayAgo = at - DAY_MS;
 
       // Every write that outlives this pass happens here, before the
-      // idle check below, and never depends on a profile or drop. The
-      // clamp inside closeStreamerSessionsExcept reads the point
-      // snapshot recorded alongside it, so the two must stay in the same
-      // loop on the same clock -- splitting them would let an idle pass
-      // close a session against a balance it had not written yet.
+      // idle check below, and never depends on a profile or drop.
       const started: StreamsFrame["started"] = [];
       for (const s of data.streamers) {
+        // Read before see() below overwrites it: the close at the end of
+        // this loop needs the sighting *before* this one.
+        const lastSeen = this.deps.streamers?.lastSeen(s.username) ?? null;
         const overtaken = (this.balanceEventAt.get(s.username) ?? 0) > askedAt;
         if (typeof s.points === "number" && !overtaken) {
           this.deps.history.recordPoints(s.username, s.points, at);
@@ -673,10 +672,13 @@ export class StateService extends EventEmitter {
           }
         }
         // Any other open session for this streamer has ended. Clamped
-        // inside History to our last snapshot, so an outage is not billed
-        // as online time.
-        this.deps.history.closeStreamerSessionsExcept(s.username, s.streamId, at);
+        // inside History to the last sighting when that was before an
+        // outage, so the outage is not billed as online time.
+        this.deps.history.closeStreamerSessionsExcept(s.username, s.streamId, at, lastSeen);
       }
+      // After the snapshots, which date their change by the poll before
+      // this one; see recordPoints.
+      this.deps.history.observe(at);
 
       // After the writes and before the idle bail: stream transitions are
       // needed whether or not anyone has the dashboard open.
@@ -1130,11 +1132,11 @@ export class StateService extends EventEmitter {
   }
 
   private tick(): void {
-    if (this.pollDue()) {
-      void this.refresh();
-    } else {
-      this.deps.history.beatMinerSession(this.now());
-    }
+    // Every tick, not only on a poll that got an answer: a running process
+    // is what the heartbeat attests to, and a Twitch hiccup that fails a
+    // few polls must not read as the miner having been down.
+    this.deps.history.beatMinerSession(this.now());
+    if (this.pollDue()) void this.refresh();
   }
 
   /**

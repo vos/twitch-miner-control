@@ -501,6 +501,19 @@ test("GET /api/history floors mined time at our first sighting", async () => {
   expect(body.coverage.mined).toEqual([{ start: 6000, end: 10000 }]);
 });
 
+test("GET /api/history reports when we were watching, floored at our first sighting", async () => {
+  ctx.streamers.see("alpha", 6000);
+  ctx.history.observe(1000);
+  ctx.history.observe(7000);
+  ctx.history.observe(3_000_000);
+  const res = await ctx.app.inject({
+    method: "GET", url: "/api/history?streamer=alpha&from=0&to=2000000", cookies: auth(),
+  });
+  // The second poll extends the first span; the third came after a gap,
+  // so it starts its own -- outside this window.
+  expect(res.json().coverage.observed).toEqual([{ start: 6000, end: 7000 }]);
+});
+
 test("GET /api/history reports the oldest kept sample as the retention floor", async () => {
   ctx.history.recordPoints("alpha", 10, 5000);
   ctx.history.recordPoints("alpha", 20, 9000);
@@ -2153,11 +2166,9 @@ describe("GET /api/streamers/:login/schedule", () => {
     method: "GET", url: `/api/streamers/${login}/schedule`, cookies: auth(),
   });
 
-  /** A finished stream. Sessions close at the last point snapshot, so one
-   *  is written at `end`; call these in chronological order. */
+  /** A finished stream; call these in chronological order. */
   const stream = (id: string, start: number, end: number) => {
     ctx.history.openStreamerSession("alpha", id, start, null);
-    ctx.history.recordPoints("alpha", end, end);
     ctx.history.closeStreamerSessionsExcept("alpha", null, end);
   };
 
@@ -2166,7 +2177,7 @@ describe("GET /api/streamers/:login/schedule", () => {
   });
 
   test("a channel never seen has an empty window, not twelve weeks of zeros", async () => {
-    expect((await get("alpha")).json()).toEqual({ since: NOW, now: NOW, spans: [] });
+    expect((await get("alpha")).json()).toEqual({ since: NOW, now: NOW, spans: [], observed: [] });
   });
 
   test("starts at the first sighting and clips streams to the window", async () => {
@@ -2190,6 +2201,21 @@ describe("GET /api/streamers/:login/schedule", () => {
   test("looks back no further than twelve weeks", async () => {
     ctx.streamers.see("alpha", NOW - 20 * WEEK);
     expect((await get("alpha")).json().since).toBe(NOW - 12 * WEEK);
+  });
+
+  test("reports when we were watching, clipped to the window", async () => {
+    ctx.streamers.see("alpha", NOW - 3 * WEEK);
+    ctx.history.observe(NOW - 4 * WEEK);
+    ctx.history.observe(NOW - 4 * WEEK + 60_000);
+    ctx.history.observe(NOW - 2 * WEEK);
+    ctx.history.observe(NOW - 2 * WEEK + HOUR / 4);
+    ctx.history.observe(NOW - 60_000);
+
+    expect((await get("alpha")).json().observed).toEqual([
+      { start: NOW - 2 * WEEK, end: NOW - 2 * WEEK + HOUR / 4 },
+      // Still being extended: runs to now.
+      { start: NOW - 60_000, end: NOW },
+    ]);
   });
 });
 

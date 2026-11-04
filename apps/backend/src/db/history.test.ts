@@ -1,7 +1,7 @@
-import { beforeEach, expect, test, afterEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import Database from "better-sqlite3";
 import { openDb } from "./schema.js";
-import { History } from "./history.js";
+import { History, OBSERVATION_GAP_MS } from "./history.js";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -213,7 +213,6 @@ test("records a stream joined late with its true start", () => {
 
 test("closes sessions other than the live one", () => {
   history.openStreamerSession("alpha", "S1", 1000, 0);
-  history.recordPoints("alpha", 10, 5000);
   history.closeStreamerSessionsExcept("alpha", null, 5000);
   expect(history.streamerSpans("alpha")).toEqual([{ start: 1000, end: 5000 }]);
 });
@@ -226,11 +225,10 @@ test("leaves the live session open", () => {
 
 test("closes a previous stream when a new one starts", () => {
   history.openStreamerSession("alpha", "S1", 1000, 0);
-  history.recordPoints("alpha", 10, 4000);
   history.openStreamerSession("alpha", "S2", 6000, 20);
-  history.closeStreamerSessionsExcept("alpha", "S2", 6000);
+  history.closeStreamerSessionsExcept("alpha", "S2", 6000, 5000);
   expect(history.streamerSpans("alpha")).toEqual([
-    { start: 1000, end: 4000 },
+    { start: 1000, end: 6000 },
     { start: 6000, end: null },
   ]);
 });
@@ -279,31 +277,94 @@ test("leaves streamer sessions open on recovery", () => {
   expect(history.streamerSpans("alpha")).toEqual([{ start: 1000, end: null }]);
 });
 
-test("closes a stream that ended during downtime at our last evidence", () => {
-  // We recorded points up to 4000, then died. The stream is not live on
-  // the next boot, so it must close where our evidence stops -- not at
-  // the post-boot poll, which would bill the whole outage as online.
+test("closes a stream that ended during downtime at its last sighting", () => {
+  // Last seen live at 4000, then the backend was down for hours. The boot
+  // poll finds it offline, but it ended at some unknown point of the
+  // outage: closing at the boot poll would bill all of it as online.
   history.openStreamerSession("alpha", "S1", 1000, 0);
-  history.recordPoints("alpha", 10, 4000);
-  history.closeStreamerSessionsExcept("alpha", null, 99_000);
+  history.closeStreamerSessionsExcept("alpha", null, 4000 + OBSERVATION_GAP_MS + 1, 4000);
   expect(history.streamerSpans("alpha")).toEqual([{ start: 1000, end: 4000 }]);
 });
 
-test("closes a stream with no snapshots at its own start", () => {
-  // No evidence we ever watched it. The row closes at its start, so it
-  // survives as a zero-length span rather than staying open forever
-  // claiming the channel is live. clip() drops it from every total.
-  history.openStreamerSession("beta", "S9", 1000, 0);
-  history.closeStreamerSessionsExcept("beta", null, 99_000);
-  expect(history.streamerSpans("beta")).toEqual([{ start: 1000, end: 1000 }]);
+test("ignores the boot poll's own snapshot when closing after downtime", () => {
+  // The bug from the coverage strip: the balance moved while we were
+  // away, so the boot poll wrote a snapshot just before closing. A clamp
+  // to the last snapshot then clamped to now.
+  history.openStreamerSession("alpha", "S1", 1000, 0);
+  history.recordPoints("alpha", 10, 4000);
+  history.recordPoints("alpha", 900, 99_000_000);
+  history.closeStreamerSessionsExcept("alpha", null, 99_000_000, 4000);
+  expect(history.streamerSpans("alpha")).toEqual([{ start: 1000, end: 4000 }]);
+});
+
+test("closes at the poll when the last sighting was the poll before", () => {
+  // Watching all along: the stream ended between two ordinary polls, and
+  // this one -- often rung by the miner's own offline event -- is nearer.
+  history.openStreamerSession("alpha", "S1", 1000, 0);
+  history.closeStreamerSessionsExcept("alpha", null, 9000, 9000 - 60_000);
+  expect(history.streamerSpans("alpha")).toEqual([{ start: 1000, end: 9000 }]);
 });
 
 test("never closes a session before it started", () => {
-  // Snapshots predating the stream must not produce a negative span.
-  history.recordPoints("gamma", 5, 500);
+  // Last seen before a stream Twitch dates to later: zero length, not
+  // negative.
   history.openStreamerSession("gamma", "S1", 1000, 0);
-  history.closeStreamerSessionsExcept("gamma", null, 99_000);
+  history.closeStreamerSessionsExcept("gamma", null, 99_000_000, 500);
   expect(history.streamerSpans("gamma")).toEqual([{ start: 1000, end: 1000 }]);
+});
+
+test("splits a miner session over a heartbeat gap", () => {
+  // A suspended host: the process resumes with no exit and no boot, so
+  // only the stale heartbeat says it was not running.
+  history.openMinerSession(1000);
+  history.beatMinerSession(2000);
+  history.beatMinerSession(2000 + OBSERVATION_GAP_MS + 1);
+  history.closeMinerSession(9_999_999);
+  expect(history.minerSpans()).toEqual([
+    { start: 1000, end: 2000 },
+    { start: 2000 + OBSERVATION_GAP_MS + 1, end: 9_999_999 },
+  ]);
+});
+
+test("does nothing on a heartbeat with no miner session open", () => {
+  history.beatMinerSession(5000);
+  expect(history.minerSpans()).toEqual([]);
+});
+
+test("extends one watched span across ordinary polls", () => {
+  history.observe(1000);
+  history.observe(1000 + 60_000);
+  history.observe(1000 + 60_000 + OBSERVATION_GAP_MS);
+  expect(history.observedSpans(0, 10 * OBSERVATION_GAP_MS)).toEqual([
+    { start: 1000, end: 1000 + 60_000 + OBSERVATION_GAP_MS },
+  ]);
+});
+
+test("starts a new watched span after a gap", () => {
+  history.observe(1000);
+  history.observe(1000 + OBSERVATION_GAP_MS + 1);
+  expect(history.observedSpans(0, 10 * OBSERVATION_GAP_MS)).toEqual([
+    { start: 1000, end: 1000 },
+    { start: 1000 + OBSERVATION_GAP_MS + 1, end: 1000 + OBSERVATION_GAP_MS + 1 },
+  ]);
+});
+
+test("ignores an out-of-order poll", () => {
+  history.observe(5000);
+  history.observe(4000);
+  expect(history.observedSpans(0, 10 * OBSERVATION_GAP_MS)).toEqual([{ start: 5000, end: 5000 }]);
+});
+
+test("runs a watched span still being extended to now", () => {
+  history.observe(1000);
+  history.observe(2000);
+  expect(history.observedSpans(0, 2000 + 60_000)).toEqual([{ start: 1000, end: 2000 + 60_000 }]);
+});
+
+test("filters watched spans by window", () => {
+  history.observe(1000);
+  history.observe(1000 + OBSERVATION_GAP_MS + 1);
+  expect(history.observedSpans(2000, 10 * OBSERVATION_GAP_MS)).toHaveLength(1);
 });
 
 test("filters spans by window", () => {
@@ -437,9 +498,9 @@ test("samplesBetween spans every streamer, half-open, grouped and in order", () 
   history.recordPoints("alpha", 2, 2000);
   history.recordPoints("alpha", 3, 3000);
   expect(history.samplesBetween(1000, 3000)).toEqual([
-    { streamer: "alpha", ts: 1000, balance: 1 },
-    { streamer: "alpha", ts: 2000, balance: 2 },
-    { streamer: "beta", ts: 1500, balance: 5 },
+    { streamer: "alpha", ts: 1000, balance: 1, unwatchedSince: null },
+    { streamer: "alpha", ts: 2000, balance: 2, unwatchedSince: null },
+    { streamer: "beta", ts: 1500, balance: 5, unwatchedSince: null },
   ]);
 });
 
@@ -503,4 +564,95 @@ test("hasClaims says whether anything has been recorded yet", () => {
   expect(history.hasClaims()).toBe(false);
   history.recordClaims([claim("a", 1)]);
   expect(history.hasClaims()).toBe(true);
+});
+
+describe("changes made while nothing was watching", () => {
+  const GAP = OBSERVATION_GAP_MS;
+  // Watched until 1000 with a balance of 100; the app is down for ten
+  // gaps' worth; it comes back to 900.
+  const BACK = 1000 + 10 * GAP;
+  const outage = () => {
+    history.observe(0);
+    history.recordPoints("alpha", 100, 500);
+    history.observe(1000);
+    history.recordPoints("alpha", 900, BACK);
+    history.observe(BACK);
+  };
+
+  test("a change across an outage is undated in a window starting after it began", () => {
+    outage();
+    expect(history.undatedChange("alpha", BACK - 60_000, BACK)).toBe(800);
+  });
+
+  test("a window holding the whole outage dates the change to it", () => {
+    outage();
+    expect(history.undatedChange("alpha", 0, BACK)).toBe(0);
+  });
+
+  test("a change between ordinary polls is dated", () => {
+    history.observe(0);
+    history.recordPoints("alpha", 100, 0);
+    history.observe(60_000);
+    history.recordPoints("alpha", 110, 120_000);
+    expect(history.undatedChange("alpha", 90_000, 120_000)).toBe(0);
+  });
+
+  test("an outage ends where the old balance was last watched, not at its snapshot", () => {
+    // Down, then watched from 5 GAP to 6 GAP with the balance unmoved,
+    // then down again: the change happened in the second outage only.
+    history.observe(0);
+    history.recordPoints("alpha", 100, 0);
+    history.observe(5 * GAP);
+    history.observe(6 * GAP);
+    history.recordPoints("alpha", 900, BACK);
+    expect(history.undatedChange("alpha", 6 * GAP - 1, BACK)).toBe(0);
+    expect(history.undatedChange("alpha", 6 * GAP + 1, BACK)).toBe(800);
+  });
+
+  test("a change just after the outage's own snapshot is dated", () => {
+    // The miner's first event after a restart wrote the post-outage
+    // balance before any poll ran; the poll seconds later saw it move
+    // again, and that move was watched.
+    outage();
+    history.recordPoints("alpha", 950, BACK + 30_000);
+    expect(history.undatedChange("alpha", BACK + 1, BACK + 30_000)).toBe(0);
+  });
+
+  test("a change after the miner's boot event, before any poll, is dated", () => {
+    history.observe(0);
+    history.recordPoints("alpha", 100, 500);
+    history.recordPoints("alpha", 900, BACK);
+    history.recordPoints("alpha", 950, BACK + 30_000);
+    expect(history.undatedChange("alpha", BACK + 1, BACK + 30_000)).toBe(0);
+  });
+
+  test("with no record of watching at all, nothing is undated", () => {
+    history.recordPoints("alpha", 100, 0);
+    history.recordPoints("alpha", 900, BACK);
+    expect(history.undatedChange("alpha", BACK - 1, BACK)).toBe(0);
+  });
+
+  test("a fall across an outage is undated too", () => {
+    history.observe(0);
+    history.recordPoints("alpha", 900, 500);
+    history.observe(1000);
+    history.recordPoints("alpha", 100, BACK);
+    expect(history.undatedChange("alpha", BACK - 1, BACK)).toBe(-800);
+  });
+
+  test("the series carries the outage on the snapshot after it", () => {
+    outage();
+    expect(history.pointsSeries("alpha", 0, BACK)).toEqual([
+      { ts: 500, balance: 100 },
+      { ts: BACK, balance: 900, unwatchedSince: 1000, unwatchedChange: 800 },
+    ]);
+  });
+
+  test("day samples carry when their outage began", () => {
+    outage();
+    expect(history.samplesBetween(0, BACK + 1)).toEqual([
+      { streamer: "alpha", ts: 500, balance: 100, unwatchedSince: null },
+      { streamer: "alpha", ts: BACK, balance: 900, unwatchedSince: 1000 },
+    ]);
+  });
 });

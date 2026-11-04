@@ -956,6 +956,17 @@ test("a 401 answered by the old helper cannot re-post itself after a login", asy
   expect(service.snapshot().error).toBeNull();
 });
 
+/** A miner running from `from` to `to`, beating as the 60s tick would --
+ *  a session left unbeaten that long reads as a suspended process. */
+function minerUp(from: number, to: number) {
+  history.openMinerSession(from);
+  beatThrough(from, to);
+}
+
+function beatThrough(from: number, to: number) {
+  for (let t = from; t <= to; t += 10 * 60_000) history.beatMinerSession(t);
+}
+
 test("counts no mining time for a streamer added mid-stream", async () => {
   // The bug from the dashboard: a channel added to the roster 8 hours
   // into its stream reported all 8 hours as mined. The miner was up for
@@ -964,7 +975,7 @@ test("counts no mining time for a streamer added mid-stream", async () => {
   // first see this channel" can say we were not there for any of it.
   clock = 100 * 3_600_000;
   const streamStart = clock - 8 * 3_600_000;
-  history.openMinerSession(clock - 72 * 3_600_000);
+  minerUp(clock - 72 * 3_600_000, clock);
   const { service } = make([alpha(100, true, "S1", streamStart)]);
   await service.refresh();
   const s = service.snapshot().streamers[0];
@@ -978,11 +989,12 @@ test("counts mining time from our arrival for a streamer added mid-stream", asyn
   // One hour after the add above, the figure is that hour -- not nine.
   clock = 100 * 3_600_000;
   const streamStart = clock - 8 * 3_600_000;
-  history.openMinerSession(clock - 72 * 3_600_000);
+  minerUp(clock - 72 * 3_600_000, clock);
   const { service } = make(
     [alpha(100, true, "S1", streamStart), alpha(150, true, "S1", streamStart)],
   );
   await service.refresh();
+  beatThrough(clock, clock + 3_600_000);
   clock += 3_600_000;
   await service.refresh();
   const s = service.snapshot().streamers[0];
@@ -1061,9 +1073,8 @@ test("idle refresh still records the points history a later client will read", a
 });
 
 test("idle refresh still opens and closes streamer sessions", async () => {
-  // The clamp in closeStreamerSessionsExcept reads the last point
-  // snapshot, so skipping these while idle would truncate a stream's
-  // online span by however long nobody was watching -- permanently.
+  // Skipping these while idle would leave a stream that ended open for
+  // however long nobody was watching, then close it at the last sighting.
   const { service } = idle([alpha(100, true, "S1"), alpha(120, false)], () => false);
   await service.refresh();
   clock += 60_000;
@@ -1074,6 +1085,28 @@ test("idle refresh still opens and closes streamer sessions", async () => {
   expect(spans[0].start).toBe(1000);
   // Closed at our last evidence, not left open.
   expect(spans[0].end).toBe(clock);
+});
+
+test("a stream that ended during an outage closes at its last sighting", async () => {
+  // The bug from the coverage strip: live when the backend stopped, and
+  // the balance moved while it was down (another instance mined it). The
+  // boot poll finds the channel offline and must not bill the outage as
+  // live -- it ended at some point we never saw.
+  const { service } = make([alpha(100, true, "S1"), alpha(900, false)]);
+  await service.refresh();
+  const lastSighting = clock;
+  clock += 80 * 3_600_000;
+  await service.refresh();
+
+  expect(history.streamerSpans("alpha")).toEqual([{ start: 1000, end: lastSighting }]);
+  // The 800 points arrived during the outage, not in the last 24 hours.
+  expect(history.undatedChange("alpha", clock - 60_000, clock)).toBe(800);
+  expect(service.snapshot().streamers[0].gained24h).toBe(0);
+  // And the outage is not watched time either.
+  expect(history.observedSpans(0, clock)).toEqual([
+    { start: lastSighting, end: lastSighting },
+    { start: clock, end: clock },
+  ]);
 });
 
 test("idle refresh still beats the miner session heartbeat", async () => {

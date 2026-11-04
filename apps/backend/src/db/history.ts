@@ -1,7 +1,15 @@
 import type { Db } from "./schema.js";
 import type { Span } from "../state/spans.js";
 
-export interface PointSample { ts: number; balance: number }
+export interface PointSample {
+  ts: number;
+  balance: number;
+  /** Present when the change to this balance happened while nothing was
+   *  watching: somewhere after this instant. See recordPoints. */
+  unwatchedSince?: number;
+  /** That change: this balance less the one before it. */
+  unwatchedChange?: number;
+}
 export interface EventSample {
   ts: number;
   type: string;
@@ -27,6 +35,27 @@ export interface DropClaim {
   earnedAt: number;
 }
 
+/**
+ * The longest silence that still counts as one continuous stretch of
+ * watching.
+ *
+ * Polls run every 60s, or every IDLE_POLL_MS (5 min) while nobody has the
+ * dashboard open, and a pass over a large roster takes a while on top of
+ * that. Anything longer means the process was not running or not getting
+ * answers: stopped, killed, or suspended with its host. A suspend is the
+ * case only this catches -- the process resumes with no exit and no boot,
+ * so nothing else would ever close the span it was holding open.
+ */
+export const OBSERVATION_GAP_MS = 15 * 60_000;
+
+/** A snapshot as a day's rollup reads it; see recordPoints. */
+export interface DaySample {
+  streamer: string;
+  ts: number;
+  balance: number;
+  unwatchedSince: number | null;
+}
+
 export interface SessionRow {
   streamId: string;
   start: number;
@@ -37,13 +66,61 @@ export interface SessionRow {
 export class History {
   constructor(private readonly db: Db) {}
 
-  /** Writes only on change. Returns whether a row was inserted. */
+  /**
+   * Writes only on change. Returns whether a row was inserted.
+   *
+   * Every poll between the previous snapshot and this one saw the old
+   * balance -- writes are change-only -- so the change happened after
+   * the last watched moment before `ts` -- the latest poll, or the
+   * previous snapshot itself. Within OBSERVATION_GAP_MS of that, the
+   * change is dated as well as anything is. Longer means the app was down: the balance moved somewhere in the
+   * outage, typically mined by another instance, and the row records
+   * where the outage began so no figure dates the change to `ts`.
+   *
+   * Must run before observe() records the poll it belongs to, or the last
+   * watched moment is this poll itself. No record of watching at all
+   * leaves the change dated: that is absence of evidence, not an outage.
+   */
   recordPoints(username: string, balance: number, ts = Date.now()): boolean {
-    if (this.latest(username) === balance) return false;
+    const prev = this.db
+      .prepare("SELECT ts, balance FROM point_snapshots WHERE streamer = ? ORDER BY ts DESC, id DESC LIMIT 1")
+      .get(username) as PointSample | undefined;
+    if (prev?.balance === balance) return false;
+    const watched = (this.db
+      .prepare("SELECT MAX(end_ts) AS ts FROM poll_sessions WHERE end_ts <= ?")
+      .get(ts) as { ts: number | null }).ts;
+    // The previous snapshot is a sighting of the old balance too: after a
+    // restart the miner's first event can write one before any poll runs.
+    const since = prev === undefined || watched === null ? null : Math.max(prev.ts, watched);
+    const undated = since !== null && ts - since > OBSERVATION_GAP_MS;
     this.db
-      .prepare("INSERT INTO point_snapshots (streamer, ts, balance) VALUES (?, ?, ?)")
-      .run(username, ts, balance);
+      .prepare(
+        `INSERT INTO point_snapshots (streamer, ts, balance, unwatched_since, unwatched_change)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(
+        username, ts, balance,
+        undated ? since : null,
+        undated ? balance - prev!.balance : null,
+      );
     return true;
+  }
+
+  /**
+   * The part of a streamer's balance change over `(fromTs, toTs]` that
+   * cannot be placed in it: changes made during an outage that began
+   * before `fromTs`. A gain measured over the window subtracts this, so
+   * points earned while the app was down are not reported as earned in
+   * the hour it came back.
+   */
+  undatedChange(username: string, fromTs: number, toTs: number): number {
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(unwatched_change), 0) AS change FROM point_snapshots
+          WHERE streamer = ? AND ts > ? AND ts <= ? AND unwatched_since < ?`,
+      )
+      .get(username, fromTs, toTs, fromTs) as { change: number };
+    return row.change;
   }
 
   latest(username: string): number | null {
@@ -93,12 +170,19 @@ export class History {
       .all(username, fromTs) as PointSample[];
   }
 
+  /** The outage fields ride only on the rows that have them: on every
+   *  other row they would be two nulls per sample, for nothing. */
   pointsSeries(username: string, fromTs: number, toTs: number): PointSample[] {
-    return this.db
+    const rows = this.db
       .prepare(
-        "SELECT ts, balance FROM point_snapshots WHERE streamer = ? AND ts BETWEEN ? AND ? ORDER BY ts ASC",
+        `SELECT ts, balance, unwatched_since AS since, unwatched_change AS change
+           FROM point_snapshots WHERE streamer = ? AND ts BETWEEN ? AND ? ORDER BY ts ASC`,
       )
-      .all(username, fromTs, toTs) as PointSample[];
+      .all(username, fromTs, toTs) as
+        { ts: number; balance: number; since: number | null; change: number | null }[];
+    return rows.map((r) => (r.since === null || r.change === null
+      ? { ts: r.ts, balance: r.balance }
+      : { ts: r.ts, balance: r.balance, unwatchedSince: r.since, unwatchedChange: r.change }));
   }
 
   /**
@@ -265,31 +349,37 @@ export class History {
   /**
    * Closes every open session for a streamer except the one still live.
    *
-   * The end time is clamped to the streamer's last point snapshot. If the
-   * backend was down when the stream ended, `endTs` is the first
-   * post-boot poll, and using it directly would bill the entire outage as
-   * online time; the last snapshot is the last moment we were
-   * demonstrably watching. The MAX(start_ts, ...) floor keeps a stream
-   * with no snapshots at all -- or only ones predating it -- from closing
-   * before it opened, which would be a negative span.
+   * `lastSeen` is the poll before this one that saw the streamer. If that
+   * poll was recent, the stream ended between it and `endTs`, and `endTs`
+   * is the closer of the two to a doorbell-rung refresh. If it was long
+   * ago, the backend was not watching in between: the stream ended at
+   * some unknown point of the outage, and the last sighting is the last
+   * moment it was demonstrably live. Closing at `endTs` there bills the
+   * whole outage as online time.
+   *
+   * Not the last point snapshot: snapshots are written only on change,
+   * so the boot poll's own write -- whatever the balance did while we
+   * were away -- moves it to now. A null `lastSeen` (no sighting store)
+   * closes at `endTs`. The MAX(start_ts, ...) floor keeps a stream
+   * last seen before it opened from closing as a negative span.
    */
   closeStreamerSessionsExcept(
     streamer: string,
     liveStreamId: string | null,
     endTs: number,
+    lastSeen: number | null = null,
   ): void {
-    const last = this.db
-      .prepare("SELECT MAX(ts) AS ts FROM point_snapshots WHERE streamer = ?")
-      .get(streamer) as { ts: number | null };
-    const evidence = last.ts === null ? null : Math.min(endTs, last.ts);
+    const end = lastSeen === null || endTs - lastSeen <= OBSERVATION_GAP_MS
+      ? endTs
+      : lastSeen;
     this.db
       .prepare(
         `UPDATE streamer_sessions
-            SET end_ts = MAX(start_ts, COALESCE(?, start_ts))
+            SET end_ts = MAX(start_ts, ?)
           WHERE streamer = ? AND end_ts IS NULL
             AND (? IS NULL OR stream_id != ?)`,
       )
-      .run(evidence, streamer, liveStreamId, liveStreamId);
+      .run(end, streamer, liveStreamId, liveStreamId);
   }
 
   /** A streamer's online spans, oldest first, limited to those
@@ -334,11 +424,27 @@ export class History {
       .run(startTs, startTs);
   }
 
-  /** Marks the open miner session alive; the recovery point after a kill. */
+  /**
+   * Marks the open miner session alive; the recovery point after a kill.
+   *
+   * A heartbeat more than OBSERVATION_GAP_MS old means this process was
+   * suspended rather than running: the session is closed at that
+   * heartbeat and a new one opened now, so the suspend is not counted as
+   * mining.
+   */
   beatMinerSession(ts: number): void {
-    this.db
-      .prepare("UPDATE miner_sessions SET heartbeat = ? WHERE end_ts IS NULL")
-      .run(ts);
+    const open = this.db
+      .prepare("SELECT id, heartbeat FROM miner_sessions WHERE end_ts IS NULL ORDER BY id DESC LIMIT 1")
+      .get() as { id: number; heartbeat: number } | undefined;
+    if (open === undefined) return;
+    if (ts - open.heartbeat <= OBSERVATION_GAP_MS) {
+      this.db.prepare("UPDATE miner_sessions SET heartbeat = ? WHERE id = ?").run(ts, open.id);
+      return;
+    }
+    this.db.transaction(() => {
+      this.db.prepare("UPDATE miner_sessions SET end_ts = heartbeat WHERE end_ts IS NULL").run();
+      this.openMinerSession(ts);
+    })();
   }
 
   closeMinerSession(endTs: number): void {
@@ -358,6 +464,44 @@ export class History {
   }
 
   /**
+   * Records a poll that got Twitch's answer: extends the current watched
+   * span to `ts`, or starts a new one after a gap.
+   *
+   * The only record of when the backend was watching at all. Without it,
+   * every stretch outside a stream session reads as "offline" -- including
+   * days the app was not running, when nothing was looking.
+   */
+  observe(ts: number): void {
+    const last = this.db
+      .prepare("SELECT id, end_ts AS end FROM poll_sessions ORDER BY id DESC LIMIT 1")
+      .get() as { id: number; end: number } | undefined;
+    if (last !== undefined && last.end >= ts) return;
+    if (last !== undefined && ts - last.end <= OBSERVATION_GAP_MS) {
+      this.db.prepare("UPDATE poll_sessions SET end_ts = ? WHERE id = ?").run(ts, last.id);
+      return;
+    }
+    this.db.prepare("INSERT INTO poll_sessions (start_ts, end_ts) VALUES (?, ?)").run(ts, ts);
+  }
+
+  /**
+   * When the backend was watching, overlapping `fromTs` onward, oldest
+   * first. A span whose last poll is within OBSERVATION_GAP_MS of `now`
+   * is still being extended, so it runs to `now` rather than stopping a
+   * poll short of it.
+   */
+  observedSpans(fromTs: number, now: number): Span[] {
+    const rows = this.db
+      .prepare(
+        `SELECT start_ts AS start, end_ts AS end FROM poll_sessions
+          WHERE end_ts >= ? ORDER BY start_ts ASC`,
+      )
+      .all(fromTs) as { start: number; end: number }[];
+    return rows.map((r) => (r.end >= now - OBSERVATION_GAP_MS && r.end <= now
+      ? { start: r.start, end: now }
+      : r));
+  }
+
+  /**
    * Closes miner sessions left open by a killed process.
    *
    * Called once on boot, before anything reads a span. An open row claims
@@ -369,7 +513,7 @@ export class History {
    * Streamer sessions deliberately need no equivalent: they are keyed on
    * Twitch's stream id, so the first post-boot poll either matches the
    * row (still live, keep it open) or does not (closed by
-   * closeStreamerSessionsExcept, clamped to our last evidence).
+   * closeStreamerSessionsExcept at the last sighting before the outage).
    */
   recoverOpenSessions(): void {
     this.db.exec("UPDATE miner_sessions SET end_ts = heartbeat WHERE end_ts IS NULL");
@@ -379,13 +523,13 @@ export class History {
    * Every streamer's snapshots in `[fromTs, toTs)`, grouped by streamer
    * and oldest first within each: the input to a day's rollup.
    */
-  samplesBetween(fromTs: number, toTs: number): { streamer: string; ts: number; balance: number }[] {
+  samplesBetween(fromTs: number, toTs: number): DaySample[] {
     return this.db
       .prepare(
-        `SELECT streamer, ts, balance FROM point_snapshots
+        `SELECT streamer, ts, balance, unwatched_since AS unwatchedSince FROM point_snapshots
           WHERE ts >= ? AND ts < ? ORDER BY streamer, ts, id`,
       )
-      .all(fromTs, toTs) as { streamer: string; ts: number; balance: number }[];
+      .all(fromTs, toTs) as DaySample[];
   }
 
   /**
