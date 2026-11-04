@@ -4,15 +4,76 @@
 
 # Twitch Miner Control
 
-A control panel for
-[Twitch Channel Points Miner](https://github.com/mpforce1/Twitch-Channel-Points-Miner) —
-a web UI to configure and control the miner, in place of editing `run.py`
-by hand.
+A self-hosted web control panel for
+[Twitch Channel Points Miner](https://github.com/mpforce1/Twitch-Channel-Points-Miner).
+Collect Twitch drops without hunting for channels, track the channel points
+you earn, and configure the miner from a browser instead of editing its
+Python config file, `run.py`, by hand.
 
-Add and reorder streamers, watch points accrue, sign in to Twitch with a
-device code, and restart the miner — all from the browser. The miner
-itself is vendored as a submodule and imported directly, so this project
-tracks upstream rather than reimplementing it.
+The miner on its own is a Python script you set up in code and follow
+through its log. This app runs it for you, finds channels for the drop
+campaigns you want, and keeps a history of every stream, every point and
+every drop. It runs in one Docker container, on a home server or a
+Raspberry Pi. The miner itself is vendored as a submodule and imported
+directly, so this project tracks upstream rather than reimplementing it.
+
+## Features
+
+**Drops without the busywork**
+
+- See every running drop campaign: what each drop awards, how long you
+  have to watch for it, and how far along you already are.
+- Subscribe to a campaign and the app finds live channels that are running
+  it and keeps the miner watching one of them. A channel that stops making
+  progress is swapped for another.
+- Follow a game and every new campaign it runs is subscribed for you as it
+  appears. The app also tells you how often the game usually runs drops.
+- Warns when a campaign will not pay out because your game account is not
+  linked, and links to the page that fixes it.
+- A history of every campaign you made progress on, and what you earned,
+  kept after the campaign ends.
+
+**Track the channel points you earn**
+
+- A live dashboard: each streamer's balance, what it earned in the last 24
+  hours, whether the channel is live, which channels the miner is watching
+  and how far along the current drop is. Gains appear about a second after
+  the miner reports them.
+- Open a streamer for its full history. A chart of points gained by hour or
+  by day. Every stream with how long it was mined and what it earned. A
+  day-by-day strip of when the channel was live and how much of that was
+  mined. A grid of the hours it is usually live.
+- Honest numbers: time the app was not running is shown as "not tracked"
+  rather than "offline", and points earned while it was away are not
+  credited to the moment it came back.
+- **Insights**: a calendar of points earned per day, and weekly and
+  monthly recaps with your top channels and miner uptime, exportable as an
+  image.
+- Every gift sub on your account, including channels you do not mine.
+
+**Configure and control everything from the browser**
+
+- Add, reorder and switch off streamers, or mine every channel you follow.
+- Per-streamer settings for drops, watch streaks, community goals, raids,
+  chat presence and predictions, including bet strategy and filters, with
+  defaults for all channels.
+- **Save** your changes without interrupting the miner, or **Save &
+  Restart** to apply them at once.
+- Sign in to Twitch with a device code, and start, stop or restart the
+  miner from the sidebar.
+- The miner's console output and the app's own decisions, on the **Logs**
+  page.
+- A command palette (Ctrl/⌘ + K) to jump to any streamer, campaign or
+  screen.
+
+**Know what happens while you are away**
+
+- An inbox for miner crashes, an expired Twitch session, restarts, drops
+  claimed and campaigns ending.
+- Browser notifications with the app closed: when a streamer goes live, a
+  drop is claimed, or the miner needs attention, plus an optional daily
+  digest.
+- A notice in the sidebar when a new release is out.
 
 ## ⚠️ Run this on your LAN only
 
@@ -93,7 +154,8 @@ start it:
 
 Open http://localhost:8080, unlock with your password, then go to
 **Twitch account** and sign in with the device code. Add streamers on the
-**Streamers** screen and press **Apply & Restart**.
+**Streamers** screen and press **Save & Restart**. To collect drops, open
+**Drops** and subscribe to a campaign or follow a game.
 
 Config, point history and the Twitch cookies live in `./data`, next to the
 Compose file and mounted into the container — back that up, and keep it out
