@@ -69,7 +69,7 @@ test("toggling a streamer stages a change without restarting", async () => {
   view();
   await screen.findAllByTestId("streamer-row");
   await userEvent.click(screen.getAllByRole("switch")[0]);
-  expect(await screen.findByTestId("pending-bar")).toHaveTextContent("1 pending change");
+  expect(await screen.findByTestId("pending-bar")).toHaveTextContent("1 unsaved change");
   expect(calls.some((c) => c.url === "/api/config/apply")).toBe(false);
 });
 
@@ -77,11 +77,28 @@ test("apply sends the config then triggers the restart", async () => {
   view();
   await screen.findAllByTestId("streamer-row");
   await userEvent.click(screen.getAllByRole("switch")[0]);
-  await userEvent.click(await screen.findByRole("button", { name: /apply & restart/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
   await waitFor(() => {
     expect(calls.some((c) => c.url === "/api/config" && c.init?.method === "PUT")).toBe(true);
     expect(calls.some((c) => c.url === "/api/config/apply")).toBe(true);
   });
+});
+
+test("save writes the config without restarting the miner", async () => {
+  view();
+  await screen.findAllByTestId("streamer-row");
+  await userEvent.click(screen.getAllByRole("switch")[0]);
+  await userEvent.click(await screen.findByRole("button", { name: /^save$/i }));
+  await waitFor(() => {
+    expect(calls.some((c) => c.url === "/api/config/save")).toBe(true);
+  });
+  expect(calls.some((c) => c.url === "/api/config" && c.init?.method === "PUT")).toBe(true);
+  expect(calls.some((c) => c.url === "/api/config/apply")).toBe(false);
+  // The saved draft is the new baseline, so nothing is left unsaved and
+  // the bar says what happens next instead.
+  expect(await screen.findByTestId("saved-notice"))
+    .toHaveTextContent(/takes effect after the next miner restart/i);
+  expect(screen.queryByTestId("pending-bar")).not.toBeInTheDocument();
 });
 
 test("adding a streamer validates the username against Twitch first", async () => {
@@ -434,8 +451,8 @@ test("removing a streamer drops the row and stages one change", async () => {
   const rows = screen.getAllByTestId("streamer-row");
   expect(rows).toHaveLength(1);
   expect(rows[0].textContent).toContain("beta");
-  expect(await screen.findByTestId("pending-bar")).toHaveTextContent("1 pending change");
-  // Staged only: nothing reaches the miner until Apply & Restart.
+  expect(await screen.findByTestId("pending-bar")).toHaveTextContent("1 unsaved change");
+  // Staged only: nothing reaches the miner until Save & Restart.
   expect(calls.some((c) => c.url === "/api/config/apply")).toBe(false);
   expect(calls.some((c) => c.init?.method === "PUT")).toBe(false);
 });
@@ -445,7 +462,7 @@ test("applying a removal sends a config without that streamer", async () => {
   await screen.findAllByTestId("streamer-row");
 
   await userEvent.click(screen.getByRole("button", { name: /remove alpha/i }));
-  await userEvent.click(await screen.findByRole("button", { name: /apply & restart/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
 
   await waitFor(() => {
     expect(calls.some((c) => c.url === "/api/config" && c.init?.method === "PUT")).toBe(true);
@@ -457,7 +474,7 @@ test("applying a removal sends a config without that streamer", async () => {
 });
 
 test("a staged removal does not move the watching tag", async () => {
-  // Removal is staged until Apply & Restart, so the miner is still mining
+  // Removal is staged until Save & Restart, so the miner is still mining
   // exactly what it was. Promoting the tag on a local edit would claim a
   // slot change that has not happened.
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {

@@ -15,6 +15,7 @@ import { AddStreamer } from "../components/AddStreamer.js";
 import type { Stamped } from "../lib/screenIntent.js";
 import { StreamerSettingsModal } from "../components/StreamerSettingsModal.js";
 import { PendingBar } from "../components/PendingBar.js";
+import { useConfigCommit } from "../lib/useConfigCommit.js";
 import { StreamerRow } from "../components/StreamerRow.js";
 
 interface StreamerEntry {
@@ -62,7 +63,10 @@ export function Streamers({ prefill = null }: {
   const [draft, setDraft] = useState<Config | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, saved: savedNotice, commit } = useConfigCommit<Config>({
+    onCommitted: setSaved,
+    onError: setError,
+  });
 
   const [status, setStatus] = useState<Map<string, StreamerStatus>>(new Map());
   /** Subscription id to campaign label, for the badge on owned rows. */
@@ -199,19 +203,6 @@ export function Streamers({ prefill = null }: {
     });
   };
 
-  const apply = async () => {
-    setBusy(true);
-    try {
-      await api.put("/api/config", draft);
-      await api.post("/api/config/apply");
-      setSaved(draft);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <Stack pb={80}>
       <Title order={2}>Streamers</Title>
@@ -288,7 +279,13 @@ export function Streamers({ prefill = null }: {
           })}
         />
       )}
-      <PendingBar count={changes} onApply={() => void apply()} busy={busy} />
+      <PendingBar
+        count={changes}
+        busy={busy}
+        saved={savedNotice}
+        onSave={() => void commit(draft, "save")}
+        onApply={() => void commit(draft, "apply")}
+      />
     </Stack>
   );
 }

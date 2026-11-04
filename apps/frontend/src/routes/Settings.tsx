@@ -7,6 +7,7 @@ import {
   CLIP_VOD_FIELDS, GQL_FIELDS, MinerNumberGroup, type NumberFieldSpec,
 } from "../components/MinerNumberGroup.js";
 import { PendingBar } from "../components/PendingBar.js";
+import { useConfigCommit } from "../lib/useConfigCommit.js";
 import { PriorityList } from "../components/PriorityList.js";
 import { SettingsFieldRow } from "../components/SettingsFieldRow.js";
 import { withKey } from "../components/StreamerSettingsModal.js";
@@ -103,7 +104,10 @@ export function Settings() {
   const [saved, setSaved] = useState<Config | null>(null);
   const [draft, setDraft] = useState<Config | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, saved: savedNotice, commit } = useConfigCommit<Config>({
+    onCommitted: setSaved,
+    onError: setError,
+  });
 
   useEffect(() => {
     api.get<Config>("/api/config").then((c) => { setSaved(c); setDraft(c); });
@@ -120,19 +124,6 @@ export function Settings() {
   // `undefined` means the key is absent, which upstream reads as "use my
   // own default".
   const gql = draft.miner.gql as Record<string, unknown> | undefined;
-
-  const apply = async () => {
-    setBusy(true);
-    try {
-      await api.put("/api/config", draft);
-      await api.post("/api/config/apply");
-      setSaved(draft);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     // A form is read in one column, so the measure is capped rather than
@@ -290,7 +281,13 @@ export function Settings() {
           ...draft, miner: withKey(draft.miner, "watchStreakRecovery", next),
         })}
       />
-      <PendingBar count={changes} onApply={() => void apply()} busy={busy} />
+      <PendingBar
+        count={changes}
+        busy={busy}
+        saved={savedNotice}
+        onSave={() => void commit(draft, "save")}
+        onApply={() => void commit(draft, "apply")}
+      />
     </Stack>
   );
 }

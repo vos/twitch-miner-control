@@ -265,6 +265,65 @@ test("POST /api/config/apply with nothing staged does not restart", async () => 
   expect(ctx.supervisor.restart).not.toHaveBeenCalled();
 });
 
+describe("POST /api/config/save", () => {
+  const status = async () =>
+    (await ctx.app.inject({ method: "GET", url: "/api/status", cookies: auth() })).json();
+  const stageAndSave = async (payload: object = validConfig) => {
+    await ctx.app.inject({ method: "PUT", url: "/api/config", cookies: auth(), payload });
+    return ctx.app.inject({ method: "POST", url: "/api/config/save", cookies: auth() });
+  };
+
+  test("writes the config without touching the miner", async () => {
+    ctx.loginStatus.markLoggedIn();
+    const res = await stageAndSave({
+      ...validConfig,
+      streamers: [...validConfig.streamers, { username: "bravo", enabled: true, settings: {} }],
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ saved: true, awaitingRestart: true });
+    expect(ctx.supervisor.restart).not.toHaveBeenCalled();
+    expect(ctx.supervisor.stop).not.toHaveBeenCalled();
+    expect(loadConfig(ctx.configPath).streamers.map((s) => s.username))
+      .toEqual(["alpha", "bravo"]);
+    expect(await status()).toMatchObject({
+      pendingChanges: false, configAwaitingRestart: true,
+    });
+  });
+
+  test("the next miner start clears the waiting flag", async () => {
+    await stageAndSave();
+    expect((await status()).configAwaitingRestart).toBe(true);
+    // Every spawn, whoever asked for it, passes through STARTING.
+    ctx.supervisor.emit("state", "RESTARTING");
+    expect((await status()).configAwaitingRestart).toBe(true);
+    ctx.supervisor.emit("state", "STARTING");
+    expect((await status()).configAwaitingRestart).toBe(false);
+  });
+
+  test("Save & Restart clears the waiting flag", async () => {
+    ctx.loginStatus.markLoggedIn();
+    await stageAndSave();
+    await ctx.app.inject({ method: "PUT", url: "/api/config", cookies: auth(), payload: validConfig });
+    await ctx.app.inject({ method: "POST", url: "/api/config/apply", cookies: auth() });
+    expect((await status()).configAwaitingRestart).toBe(false);
+  });
+
+  test("a stopped miner has nothing waiting: it reads the file when it starts", async () => {
+    (ctx.supervisor as { state: string }).state = "STOPPED";
+    const res = await stageAndSave();
+    expect(res.json()).toEqual({ saved: true, awaitingRestart: false });
+    expect((await status()).configAwaitingRestart).toBe(false);
+  });
+
+  test("with nothing staged it writes nothing", async () => {
+    const res = await ctx.app.inject({
+      method: "POST", url: "/api/config/save", cookies: auth(),
+    });
+    expect(res.json()).toEqual({ saved: false, awaitingRestart: false });
+    expect(existsSync(ctx.configPath)).toBe(false);
+  });
+});
+
 test("GET /api/status reports supervisor state and staleness", async () => {
   const res = await ctx.app.inject({ method: "GET", url: "/api/status", cookies: auth() });
   expect(res.json()).toMatchObject({ miner: "RUNNING", stale: true });
@@ -550,6 +609,7 @@ test("every protected route is inside the auth scope", async () => {
     ["GET", "/api/config"],
     ["PUT", "/api/config"],
     ["POST", "/api/config/apply"],
+    ["POST", "/api/config/save"],
     ["GET", "/api/status"],
     ["GET", "/api/streamers"],
     ["GET", "/api/events"],

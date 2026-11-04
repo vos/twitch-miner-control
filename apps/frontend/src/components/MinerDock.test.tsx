@@ -65,3 +65,16 @@ test("shows a failed action's message in full, not behind a tooltip", async () =
   await userEvent.click(screen.getByTestId("miner-toggle"));
   expect(await screen.findByTestId("miner-error")).toHaveTextContent("spawn failed: ENOENT");
 });
+
+test("reminds that saved changes wait on a restart", () => {
+  stubPost({});
+  renderApp(<MinerDock state="RUNNING" awaitingRestart onChange={() => {}} />);
+  expect(screen.getByTestId("miner-awaiting-restart"))
+    .toHaveTextContent(/take effect after a restart/i);
+});
+
+test("no restart reminder while the miner is stopped: starting reads the file", () => {
+  stubPost({});
+  renderApp(<MinerDock state="STOPPED" awaitingRestart onChange={() => {}} />);
+  expect(screen.queryByTestId("miner-awaiting-restart")).not.toBeInTheDocument();
+});

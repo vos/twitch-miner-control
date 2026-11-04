@@ -369,6 +369,13 @@ export function buildServer(deps: ServerDeps): AppServer {
     onFirstClient: () => { void deps.stateService.refresh().catch(() => {}); },
   });
   let staged: AppConfig | null = null;
+  /**
+   * True once a save has written config.json while a miner was already
+   * running, until the next miner process starts. The miner reads its
+   * config once, at spawn, so until then the file and the running miner
+   * disagree -- and the user has to be told a restart is what applies it.
+   */
+  let configAwaitingRestart = false;
 
   /**
    * Replaces the long-lived state helper, then pulls fresh numbers.
@@ -459,6 +466,7 @@ export function buildServer(deps: ServerDeps): AppServer {
       stale: snapshot.stale,
       error: snapshot.error,
       pendingChanges: staged !== null,
+      configAwaitingRestart,
       // Rides the status frame as well as its own SSE event, so a client
       // connecting mid-countdown still sees the banner -- the event
       // alone only reaches clients already attached when it fired.
@@ -524,6 +532,56 @@ export function buildServer(deps: ServerDeps): AppServer {
       return { pending: true };
     });
 
+    /**
+     * Writes the staged config to disk and clears it. Returns the error
+     * message on failure, when config.json is untouched (saveConfig writes
+     * to a temp file and renames) and the staged changes are still pending.
+     */
+    function writeStaged(staging: AppConfig): string | null {
+      try {
+        saveConfig(deps.configPath, staging);
+      } catch (cause) {
+        log.error({
+          type: EVENT.USER_CONFIG_FAILED,
+          msg: `could not write config.json: ${messageOf(cause)}`,
+          phase: "save",
+          err: messageOf(cause),
+        });
+        return `could not write config.json: ${messageOf(cause)}. Your changes are still pending.`;
+      }
+      staged = null;
+      return null;
+    }
+
+    // Saves without touching the miner, so several edits across screens
+    // can be made and then picked up by one restart, whenever it comes.
+    instance.post("/api/config/save", async (_request, reply) => {
+      if (staged === null) return { saved: false, awaitingRestart: configAwaitingRestart };
+      const saving = staged;
+      const usernameBefore = loadConfig(deps.configPath).username;
+      const failed = writeStaged(saving);
+      if (failed !== null) return reply.code(500).send({ error: failed });
+      // STARTING counts as up: the new process may already have read the
+      // old file. Any later spawn reads this one and clears the flag.
+      const state = deps.supervisor.state;
+      if (state === "RUNNING" || state === "STARTING") configAwaitingRestart = true;
+      log.info({
+        type: EVENT.USER_CONFIG_SAVED,
+        msg: configAwaitingRestart
+          ? "configuration saved; it takes effect when the miner restarts"
+          : "configuration saved",
+        streamers: saving.streamers.length,
+        subscriptions: saving.subscriptions.length,
+      });
+      // The state helper is keyed to the username (see recycleHelper), and
+      // the roster reads config.json, so the dashboard picks up an added
+      // streamer now rather than at the next tick.
+      if (saving.username !== usernameBefore) await recycleHelper();
+      else void deps.stateService.refresh().catch(() => {});
+      pushStatus();
+      return { saved: true, awaitingRestart: configAwaitingRestart };
+    });
+
     instance.post("/api/config/apply", async (_request, reply) => {
       if (staged === null) return { applied: false };
       // Split into two guarded phases because they fail differently and the
@@ -533,22 +591,8 @@ export function buildServer(deps: ServerDeps): AppServer {
       // claimed the changes were live while the miner was still running the
       // old config.
       const applied = staged;
-      try {
-        saveConfig(deps.configPath, staged);
-      } catch (cause) {
-        // config.json is untouched (saveConfig writes to a temp file and
-        // renames), so the staged changes are still the pending ones.
-        log.error({
-          type: EVENT.USER_CONFIG_FAILED,
-          msg: `could not write config.json: ${messageOf(cause)}`,
-          phase: "save",
-          err: messageOf(cause),
-        });
-        return reply.code(500).send({
-          error: `could not write config.json: ${messageOf(cause)}. Your changes are still pending.`,
-        });
-      }
-      staged = null;
+      const failed = writeStaged(applied);
+      if (failed !== null) return reply.code(500).send({ error: failed });
       try {
         // The applied config may name a different Twitch username, so the
         // state helper has to be recycled alongside the miner -- see
@@ -565,6 +609,9 @@ export function buildServer(deps: ServerDeps): AppServer {
           !deps.loginStatus.required && loadConfig(deps.configPath).username !== "";
         if (runnable) await deps.supervisor.restart();
         else await deps.supervisor.stop();
+        // A stopped miner reads the file when it next starts, so nothing
+        // is waiting on a restart either way.
+        configAwaitingRestart = false;
         log.info({
           type: EVENT.USER_CONFIG_APPLIED,
           msg: `configuration applied; the miner was ${runnable ? "restarted" : "stopped"}`,
@@ -1481,7 +1528,12 @@ export function buildServer(deps: ServerDeps): AppServer {
   // Built at emit time, so the frame carries the start time that belongs to
   // the state being announced: a RUNNING frame gets the new process's
   // timestamp, and a STOPPED/CRASHED frame gets null.
-  deps.supervisor.on("state", () => pushStatus());
+  deps.supervisor.on("state", (state: string) => {
+    // Every spawn passes through STARTING, and a new process reads
+    // config.json as it is now.
+    if (state === "STARTING") configAwaitingRestart = false;
+    pushStatus();
+  });
   deps.loginRunner.on("progress", (p: LoginProgress) => {
     hub.broadcast("login", p);
     if (p.stage !== "ok") return;

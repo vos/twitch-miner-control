@@ -111,6 +111,8 @@ interface Status {
   pendingRestart?: PendingRestartState;
   /** True while the boot subscription check holds the miner's start. */
   minerStartHeld?: boolean;
+  /** Config saved without a restart, not yet read by the running miner. */
+  configAwaitingRestart?: boolean;
 }
 
 export function App() {
@@ -151,6 +153,7 @@ function Shell({ bootLink }: { bootLink: LinkTarget | null }) {
   // checks one.
   const [miner, setMiner] = useState<MinerStatus>({ state: null, startedAt: null });
   const [startHeld, setStartHeld] = useState(false);
+  const [configAwaitingRestart, setConfigAwaitingRestart] = useState(false);
   // true until the first status arrives, matching the server's own
   // default-to-required stance.
   const [loginRequired, setLoginRequired] = useState(true);
@@ -212,6 +215,7 @@ function Shell({ bootLink }: { bootLink: LinkTarget | null }) {
   const applyStatus = (s: Status) => {
     setMiner({ state: s.miner, startedAt: s.startedAt });
     setStartHeld(s.minerStartHeld === true);
+    setConfigAwaitingRestart(s.configAwaitingRestart === true);
     setLoginRequired(s.loginRequired);
     setLoginKnown(true);
     // Optional, so a backend that predates the field renders no
@@ -359,6 +363,7 @@ function Shell({ bootLink }: { bootLink: LinkTarget | null }) {
           onMinerChange={setMiner}
           version={version}
           latestVersion={latestVersion}
+          configAwaitingRestart={configAwaitingRestart}
         />
       </AppShell.Navbar>
       <AppShell.Main>

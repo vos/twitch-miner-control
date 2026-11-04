@@ -55,12 +55,53 @@ test("toggling followers stages a change rather than applying it", async () => {
 test("apply saves the new followers value and restarts", async () => {
   view();
   await userEvent.click(await screen.findByLabelText(/mine my followed channels/i));
-  await userEvent.click(await screen.findByRole("button", { name: /apply & restart/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
   await waitFor(() => {
     const put = calls.find((c) => c.url === "/api/config" && c.init?.method === "PUT");
     expect(JSON.parse(String(put?.init?.body)).followers).toBe(true);
     expect(calls.some((c) => c.url === "/api/config/apply")).toBe(true);
   });
+});
+
+test("save writes the config and leaves the miner running", async () => {
+  view();
+  await userEvent.click(await screen.findByLabelText(/mine my followed channels/i));
+  await userEvent.click(await screen.findByRole("button", { name: /^save$/i }));
+  await waitFor(() => {
+    expect(calls.some((c) => c.url === "/api/config/save")).toBe(true);
+  });
+  expect(sentConfig().followers).toBe(true);
+  expect(calls.some((c) => c.url === "/api/config/apply")).toBe(false);
+  expect(await screen.findByTestId("saved-notice")).toBeInTheDocument();
+});
+
+test("a save with the miner stopped does not promise a restart", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    calls.push({ url, init });
+    if (url === "/api/config" && (!init || init.method === "GET")) {
+      return { ok: true, status: 200, json: async () => config };
+    }
+    if (url === "/api/config/save") {
+      return { ok: true, status: 200, json: async () => ({ saved: true, awaitingRestart: false }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  }));
+  view();
+  await userEvent.click(await screen.findByLabelText(/mine my followed channels/i));
+  await userEvent.click(await screen.findByRole("button", { name: /^save$/i }));
+  expect(await screen.findByTestId("saved-notice"))
+    .toHaveTextContent(/uses it when it starts/i);
+});
+
+test("editing again after a save brings the unsaved count back", async () => {
+  view();
+  const followers = await screen.findByLabelText(/mine my followed channels/i);
+  await userEvent.click(followers);
+  await userEvent.click(await screen.findByRole("button", { name: /^save$/i }));
+  await screen.findByTestId("saved-notice");
+  await userEvent.click(followers);
+  expect(await screen.findByTestId("pending-bar")).toHaveTextContent("1 unsaved change");
+  expect(screen.queryByTestId("saved-notice")).not.toBeInTheDocument();
 });
 
 test("changing follower order stages a change", async () => {
@@ -77,7 +118,7 @@ test("edits a global default and stages it", async () => {
   // findByRole, not getByRole: PendingBar is absent from the DOM until a
   // change is staged and then slides in over 180ms, so a synchronous query
   // races the transition.
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
   await waitFor(() => {
     const put = calls.find((c) => c.url === "/api/config" && c.init?.method === "PUT");
     expect(JSON.parse(String(put?.init?.body)).defaults.communityGoals).toBe(true);
@@ -113,7 +154,7 @@ test("a default set back to its built-in value is not sent as an override", asyn
 
   // Stage an unrelated change so there is something to apply.
   await userEvent.click(screen.getByLabelText(/mine my followed channels/i));
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
   await waitFor(() => {
     expect(sentConfig().defaults).not.toHaveProperty("communityGoals");
   });
@@ -124,12 +165,12 @@ test("counts every staged setting, not just that something changed", async () =>
   await screen.findByLabelText(/mine my followed channels/i);
 
   await userEvent.click(screen.getByRole("switch", { name: "Community goals" }));
-  expect(await screen.findByTestId("pending-bar")).toHaveTextContent("1 pending change");
+  expect(await screen.findByTestId("pending-bar")).toHaveTextContent("1 unsaved change");
 
   await userEvent.click(screen.getByRole("switch", { name: "Follow raids" }));
   await userEvent.click(screen.getByLabelText(/mine my followed channels/i));
   await waitFor(() => {
-    expect(screen.getByTestId("pending-bar")).toHaveTextContent("3 pending changes");
+    expect(screen.getByTestId("pending-bar")).toHaveTextContent("3 unsaved changes");
   });
 });
 
@@ -146,7 +187,7 @@ test("stages the miner-wide priority order", async () => {
   // findByRole, not getByRole: PendingBar is absent from the DOM until a
   // change is staged and then slides in over 180ms, so a synchronous query
   // races the transition.
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
   await waitFor(() => {
     expect(sentConfig().miner.priority).toEqual(["STREAK"]);
   });
@@ -166,7 +207,7 @@ test("sends the priorities in the order they were added, not a fixed order", asy
   // "List order" sits *after* "Drops" in the offered list, so a control
   // keyed on display order could not produce this sequence.
   await addPriorities("List order", "Drops");
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
 
   await waitFor(() => {
     expect(sentConfig().miner.priority).toEqual(["ORDER", "DROPS"]);
@@ -186,7 +227,7 @@ test("dragging a priority down reorders what is sent", async () => {
   expect(rows[0].textContent).toContain("Drops");
   expect(rows[1].textContent).toContain("Watch streaks");
 
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
   await waitFor(() => {
     expect(sentConfig().miner.priority).toEqual(["DROPS", "STREAK", "ORDER"]);
   });
@@ -216,7 +257,7 @@ test("removing a priority drops it from the list", async () => {
   await addPriorities("Watch streaks", "Drops");
 
   await userEvent.click(screen.getByRole("button", { name: "Remove Watch streaks" }));
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
 
   await waitFor(() => {
     expect(sentConfig().miner.priority).toEqual(["DROPS"]);
@@ -234,7 +275,7 @@ test("an empty selection sends no priority key at all", async () => {
   await addPriorities("Watch streaks");
   await userEvent.click(screen.getByRole("button", { name: "Remove Watch streaks" }));
   await userEvent.click(screen.getByLabelText(/mine my followed channels/i));
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
 
   await waitFor(() => {
     expect(sentConfig().miner).not.toHaveProperty("priority");
@@ -330,7 +371,7 @@ test("retries are off until customised, and enabling seeds both upstream default
   expect(screen.getByLabelText("Attempts")).toHaveValue("3");
   expect(screen.getByLabelText("Retry delay")).toHaveValue("1");
 
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
   await waitFor(() => {
     expect(sentConfig().miner.gql).toEqual({ attempts: 3, attemptIntervalSeconds: 1 });
   });
@@ -344,7 +385,7 @@ test("editing a retry field sends the edited value", async () => {
   const attempts = screen.getByLabelText("Attempts");
   await userEvent.clear(attempts);
   await userEvent.type(attempts, "5");
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
 
   await waitFor(() => {
     expect(sentConfig().miner.gql.attempts).toBe(5);
@@ -360,7 +401,7 @@ test("turning retries back off removes the key entirely", async () => {
   await userEvent.click(screen.getByLabelText(/customise retries/i));
 
   await userEvent.click(screen.getByLabelText(/mine my followed channels/i));
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
   await waitFor(() => {
     expect(sentConfig().miner).not.toHaveProperty("gql");
   });
@@ -382,7 +423,7 @@ test("disabling weekly rewards sends false, not an empty object", async () => {
   view();
   await screen.findByLabelText(/mine my followed channels/i);
   await userEvent.click(weekly().getByRole("radio", { name: "Disabled" }));
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
 
   await waitFor(() => {
     expect(sentConfig().miner.weeklyRewards).toBe(false);
@@ -399,7 +440,7 @@ test("customising weekly rewards sends only the fields that were set", async () 
   const concurrent = weekly().getByLabelText("Concurrent channels");
   await userEvent.clear(concurrent);
   await userEvent.type(concurrent, "10");
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
 
   await waitFor(() => {
     expect(sentConfig().miner.weeklyRewards).toEqual({ maxConcurrent: 10 });
@@ -430,7 +471,7 @@ test("clearing every weekly field falls back to the built-in configuration", asy
   // Back to an empty object rather than {maxConcurrent: 0}: clearing an
   // input drops the key instead of writing a zero.
   await userEvent.click(screen.getByLabelText(/mine my followed channels/i));
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
   await waitFor(() => {
     expect(sentConfig().miner.weeklyRewards).toEqual({});
   });
@@ -443,7 +484,7 @@ test("switching weekly rewards back to built-in removes the key", async () => {
   await userEvent.click(weekly().getByRole("radio", { name: "Built-in" }));
 
   await userEvent.click(screen.getByLabelText(/mine my followed channels/i));
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
   await waitFor(() => {
     expect(sentConfig().miner).not.toHaveProperty("weeklyRewards");
   });
@@ -460,7 +501,7 @@ test("watch streak recovery has its own three states beside weekly rewards", asy
   expect(screen.queryByTestId("recovery-default")).not.toBeInTheDocument();
   // The weekly card is untouched.
   expect(weekly().getByRole("radio", { name: "Built-in" })).toBeChecked();
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
   await waitFor(() => {
     expect(sentConfig().miner.watchStreakRecovery).toBe(false);
   });
@@ -475,7 +516,7 @@ test("customising watch streak recovery sends only its own fields", async () => 
   const vod = recovery().getByLabelText("VOD watch seconds");
   await userEvent.clear(vod);
   await userEvent.type(vod, "120");
-  await userEvent.click(await screen.findByRole("button", { name: /apply/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
 
   await waitFor(() => {
     expect(sentConfig().miner.watchStreakRecovery).toEqual({ maxVodWatchSeconds: 120 });
@@ -498,6 +539,6 @@ test("a selected priority is no longer offered as an add-button", async () => {
 test("mentions without an @ can be switched on", async () => {
   view();
   await userEvent.click(await screen.findByLabelText(/mentions without an @/i));
-  await userEvent.click(await screen.findByRole("button", { name: /apply & restart/i }));
+  await userEvent.click(await screen.findByRole("button", { name: /save & restart/i }));
   await waitFor(() => expect(sentConfig().miner.disableAtInNickname).toBe(true));
 });

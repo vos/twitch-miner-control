@@ -33,7 +33,7 @@ const RELEASES_URL = `${REPO_URL}/releases`;
 export function Sidebar({
   screen, onNavigate, liveCount, loginRequired, miner, minerNote = null,
   onMinerChange, version,
-  latestVersion,
+  latestVersion, configAwaitingRestart = false,
 }: {
   screen: ScreenKey;
   onNavigate: (key: ScreenKey) => void;
@@ -56,6 +56,8 @@ export function Sidebar({
    * sends. The server does the comparing, so this renders iff it is set.
    */
   latestVersion: string | null;
+  /** Saved config the running miner has not picked up yet; see MinerDock. */
+  configAwaitingRestart?: boolean;
 }) {
   return (
     <Stack h="100%" gap={0} justify="space-between">
@@ -143,7 +145,12 @@ export function Sidebar({
       </Box>
       <Box p="md" style={{ borderTop: "1px solid var(--tw-border)" }}>
         <Stack gap="xs">
-          <MinerDock state={miner.state} note={minerNote} onChange={onMinerChange} />
+          <MinerDock
+            state={miner.state}
+            note={minerNote}
+            onChange={onMinerChange}
+            awaitingRestart={configAwaitingRestart}
+          />
           {/* Set apart from the miner actions: this one ends the browser
               session and touches nothing the miner is doing. */}
           <Divider my={4} color="var(--tw-border)" />

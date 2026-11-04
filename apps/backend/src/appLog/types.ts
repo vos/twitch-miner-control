@@ -72,6 +72,8 @@ export const EVENT = {
   // --- user decisions ------------------------------------------------
   USER_MINER_ACTION: "user.miner.action",
   USER_CONFIG_APPLIED: "user.config.applied",
+  /** Written to config.json without restarting the miner. */
+  USER_CONFIG_SAVED: "user.config.saved",
   USER_CONFIG_FAILED: "user.config.applyFailed",
   USER_SUB_ADDED: "user.subscription.added",
   USER_SUB_REMOVED: "user.subscription.removed",

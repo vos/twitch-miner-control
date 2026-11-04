@@ -11,11 +11,17 @@ import type { MinerStatus } from "./MinerStatusBadge.js";
  * size="xs" with the message clamped to maw=180 behind a tooltip, which
  * is exactly the text an operator needs when a start fails.
  */
-export function MinerDock({ state, onChange, note = null }: {
+export function MinerDock({ state, onChange, note = null, awaitingRestart = false }: {
   /** Null until the first status poll answers -- see MinerStatus. */
   state: string | null;
   /** Why the state is what it is, when that needs saying. */
   note?: string | null;
+  /**
+   * Config was saved while this miner was running, and it only reads its
+   * config at start. Here rather than on the screen that saved it, so the
+   * reminder and the restart that clears it follow the user around.
+   */
+  awaitingRestart?: boolean;
   onChange: (status: MinerStatus) => void;
 }) {
   // Which action is in flight, so only the pressed button spins -- a
@@ -47,6 +53,7 @@ export function MinerDock({ state, onChange, note = null }: {
   // allow. Disabled rather than hidden, so the sidebar keeps its height
   // -- the same reason a transitional state disables instead of hiding.
   const pending = !known;
+  const remind = awaitingRestart && up && !transitional;
 
   /** A label-shaped placeholder, sized to the text it stands in for. */
   const placeholder = <Skeleton height={9} width={54} radius="xl" />;
@@ -55,6 +62,11 @@ export function MinerDock({ state, onChange, note = null }: {
     <Stack gap="xs">
       {note !== null && (
         <Text size="xs" c="dimmed" data-testid="miner-note">{note}</Text>
+      )}
+      {remind && (
+        <Text size="xs" c="var(--tw-warn)" data-testid="miner-awaiting-restart">
+          Saved changes take effect after a restart.
+        </Text>
       )}
       {error && (
         <Text role="alert" size="xs" c="red" data-testid="miner-error">
@@ -76,7 +88,7 @@ export function MinerDock({ state, onChange, note = null }: {
       <Button
         fullWidth
         size="sm"
-        variant="default"
+        variant={remind ? "filled" : "default"}
         data-testid="miner-restart"
         disabled={pending || transitional}
         loading={busy === "restart"}
