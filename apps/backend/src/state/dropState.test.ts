@@ -272,7 +272,7 @@ test("a campaign with no progress is untouched", () => {
 });
 
 test("a campaign carries its account link, or null when Twitch has not said", () => {
-  const link = { linked: false, url: "https://example.com/link" };
+  const link = { linked: false, required: true, url: "https://example.com/link" };
   expect(resolveCampaign(campaign([drop()]), snapshot({}, true, {}, { c1: link })).accountLink)
     .toEqual(link);
   expect(resolveCampaign(campaign([drop()]), snapshot({}, true, {}, { other: link })).accountLink)

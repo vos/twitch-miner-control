@@ -714,9 +714,9 @@ const REBUILD_WHY = {
 
 /**
  * Minutes watched across a campaign's drops, or null when watching
- * could not move them now: progress unread, the account unlinked while
- * the miner skips unlinked campaigns, or no drop open that is earnable
- * by watching and not yet earned.
+ * could not move them now: progress unread, a required account link
+ * missing while the miner skips such campaigns, or no drop open that is
+ * earnable by watching and not yet earned.
  */
 function earnableMinutes(
   campaign: Campaign | undefined,
@@ -726,7 +726,8 @@ function earnableMinutes(
 ): number | null {
   if (campaign === undefined || inventory === null || !inventory.available) return null;
   const resolved = resolveCampaign(campaign, inventory);
-  if (!allowUnlinked && resolved.accountLink?.linked === false) return null;
+  const link = resolved.accountLink;
+  if (!allowUnlinked && link?.linked === false && link.required) return null;
   const drops = resolved.drops;
   const open = drops.some((d) =>
     (d.status === "in-progress" || d.status === "not-started")

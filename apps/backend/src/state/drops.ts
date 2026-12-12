@@ -29,17 +29,20 @@ export interface DropProgress {
   benefits: string[];
   /** Campaign deadline in epoch ms, or null when not reported. */
   endsAt: number | null;
-  /**
-   * Whether the campaign's game account is connected. ALL mode earns an
-   * unlinked campaign's drops, but the miner claims only on a linked account.
-   */
+  /** Whether the campaign's game account is connected: the miner claims only then. */
   linked: boolean;
+  /**
+   * Whether there is a game account to connect: Twitch reports a campaign
+   * unconnected when there is nothing to link, too. Only a required link
+   * holds the drop back from a claim the user can do anything about.
+   */
+  linkRequired: boolean;
   /** Where to connect it, when Twitch says. */
   linkUrl: string | null;
 }
 
 /** A drop as the miner's progress event describes it. */
-export type ObservedDrop = Omit<DropProgress, "claimable" | "linked" | "linkUrl">;
+export type ObservedDrop = Omit<DropProgress, "claimable" | "linked" | "linkRequired" | "linkUrl">;
 
 export interface DropsCacheDeps {
   client: { request<T>(op: string, params?: object): Promise<T> };
@@ -160,7 +163,13 @@ export class DropsCache {
     const held = entry.drop;
     const drop: DropProgress = held?.id === seen.id
       ? { ...held, minutes: seen.minutes, required: seen.required }
-      : { ...seen, claimable: false, linked: held?.linked ?? true, linkUrl: held?.linkUrl ?? null };
+      : {
+        ...seen,
+        claimable: false,
+        linked: held?.linked ?? true,
+        linkRequired: held?.linkRequired ?? false,
+        linkUrl: held?.linkUrl ?? null,
+      };
     this.cached.set(key, { ...entry, drop });
     return drop;
   }

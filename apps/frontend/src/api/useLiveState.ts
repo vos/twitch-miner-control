@@ -128,6 +128,8 @@ export interface StreamerState {
     endsAt: number | null;
     /** False when the miner will not claim it: the game account is unlinked. */
     linked?: boolean;
+    /** Whether there is a game account to link; Twitch reports one unlinked when there is not. */
+    linkRequired?: boolean;
     /** Where to link that account, when Twitch says. */
     linkUrl?: string | null;
   } | null;

@@ -12,8 +12,10 @@ function renderBadge(over: object) {
   render(<MantineProvider><DropBadge drop={{ ...drop, ...over }} /></MantineProvider>);
 }
 
+const unlinked = { linked: false, linkRequired: true, linkUrl: "https://example.com/link" };
+
 test("a drop earned on an unlinked account does not promise a claim", () => {
-  renderBadge({ minutes: 60, claimable: true, linked: false });
+  renderBadge({ minutes: 60, claimable: true, ...unlinked });
   expect(screen.getByTestId("drop")).toHaveTextContent("link to claim");
 });
 
@@ -23,7 +25,7 @@ test("a drop earned on a linked account is ready", () => {
 });
 
 test("the detail says why an unlinked drop will not be claimed, and where to link", async () => {
-  renderBadge({ linked: false, linkUrl: "https://example.com/link" });
+  renderBadge(unlinked);
   await userEvent.click(screen.getByTestId("drop"));
   const note = await screen.findByTestId("drop-unlinked");
   expect(note).toHaveTextContent("linked");
@@ -31,15 +33,17 @@ test("the detail says why an unlinked drop will not be claimed, and where to lin
     .toHaveAttribute("href", "https://example.com/link");
 });
 
-test("an unlinked drop with no link address still explains itself", async () => {
-  renderBadge({ linked: false, linkUrl: null });
+test("a drop with no game account to link reads as ready", async () => {
+  // Twitch reports these unlinked too.
+  renderBadge({ minutes: 60, claimable: true, linked: false, linkRequired: false, linkUrl: null });
+  expect(screen.getByTestId("drop")).toHaveTextContent("drop ready");
   await userEvent.click(screen.getByTestId("drop"));
-  const note = await screen.findByTestId("drop-unlinked");
-  expect(within(note).queryByRole("link", { hidden: true })).toBeNull();
+  expect(await screen.findByTestId("drop-remaining")).toHaveTextContent("ready to claim");
+  expect(screen.queryByTestId("drop-unlinked")).toBeNull();
 });
 
 test("a finished unlinked drop does not read as ready in the detail", async () => {
-  renderBadge({ minutes: 60, claimable: true, linked: false });
+  renderBadge({ minutes: 60, claimable: true, ...unlinked });
   await userEvent.click(screen.getByTestId("drop"));
   expect(await screen.findByTestId("drop-remaining")).toHaveTextContent("needs a linked account");
 });

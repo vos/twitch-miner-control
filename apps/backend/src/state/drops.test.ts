@@ -52,7 +52,7 @@ test("asks the helper only for channels claiming drops", async () => {
 });
 
 test("names the channels whose mode progresses unlinked campaigns", async () => {
-  // Under LINKED the miner skips an unlinked campaign, so the helper has
+  // Under LINKED the miner skips a campaign missing a link it needs, so the helper has
   // to leave it off that channel's card.
   const { cache, request } = make(
     [{ drops: {} }],
@@ -222,11 +222,11 @@ test("a progress event moves the held drop without asking Twitch", async () => {
 
 test("a progress event keeps what only the helper knows about the drop", async () => {
   const { cache } = make([{ drops: { alpha: drop({
-    id: "d1", linked: false, linkUrl: "https://example.com", claimable: false,
+    id: "d1", linked: false, linkRequired: true, linkUrl: "https://example.com", claimable: false,
   }) } }]);
   await cache.resolve([{ username: "alpha", channelId: "42" }]);
   expect(cache.observe("alpha", seen())).toMatchObject({
-    linked: false, linkUrl: "https://example.com",
+    linked: false, linkRequired: true, linkUrl: "https://example.com",
   });
 });
 
@@ -247,17 +247,17 @@ test("a progress event does not reset the clock that rereads Twitch", async () =
 });
 
 test("the drop the miner is actually progressing replaces another on the badge", async () => {
-  const { cache } = make([{ drops: { alpha: drop({ id: "d1", linked: false }) } }]);
+  const { cache } = make([{ drops: { alpha: drop({ id: "d1", linked: false, linkRequired: true }) } }]);
   await cache.resolve([{ username: "alpha", channelId: "42" }]);
   expect(cache.observe("alpha", seen({ id: "d2", name: "Hat" }))).toMatchObject({
-    id: "d2", name: "Hat", claimable: false, linked: false,
+    id: "d2", name: "Hat", claimable: false, linked: false, linkRequired: true,
   });
 });
 
 test("a progress event fills in a channel asked about and found empty", async () => {
   const { cache } = make([{ drops: { alpha: null } }]);
   await cache.resolve([{ username: "alpha", channelId: "42" }]);
-  expect(cache.observe("alpha", seen())).toMatchObject({ id: "d1", linked: true });
+  expect(cache.observe("alpha", seen())).toMatchObject({ id: "d1", linked: true, linkRequired: false });
 });
 
 test("a progress event for a channel never asked about waits for the helper", async () => {

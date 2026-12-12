@@ -26,9 +26,10 @@ from TwitchChannelPointsMiner.logger import LoggerSettings
 def _configure_settings() -> None:
     """Populates the miner's global Settings namespace.
 
-    Every GQL request runs through `Settings.logger.anonymiser`: the request
-    JSON is redacted before it is sent (Integration.py __redact_request_json)
-    and again when an attempt fails (error_context). `Settings` is a
+    Every GQL request runs through `Settings.logger.anonymiser`: a query is
+    redacted for the log as it is prepared (PersistedQuery.redact in
+    gql/data/request/Query.py), and again when an attempt fails
+    (error_context). `Settings` is a
     __slots__ class used as a bare namespace, never instantiated, and its
     only writer upstream is TwitchChannelPointsMiner.__init__ -- which these
     read-only helpers deliberately never run. Leaving it unset does not raise
@@ -41,7 +42,10 @@ def _configure_settings() -> None:
     backend captures our stdout/stderr instead. Console output is silenced
     for the same reason state.py's protocol demands it: stdout carries the
     NDJSON responses, and a stray log line there would corrupt the stream.
+    The same reason takes away the DEBUG handler on stdout that importing
+    the miner installs for its startup, as the miner's constructor does.
     """
+    logging.basicConfig(handlers=[], force=True)
     Settings.logger = LoggerSettings(
         save=False,
         console_level=logging.CRITICAL,

@@ -36,9 +36,9 @@ export const SETTINGS_FIELDS: SettingsField[] = [
     "Join raids from this channel to collect the raid bonus.", "general", true),
   {
     key: "claimDrops", label: "Drops", tab: "general",
-    help: "Which drop campaigns watching this channel counts towards. Most "
+    help: "Which drop campaigns watching this channel counts towards. Many "
       + "campaigns pay out only once your game account is linked on Twitch, "
-      + "so Linked passes over the rest.",
+      + "and Linked passes over those until it is.",
     kind: {
       kind: "enum",
       options: ["LINKED", "ALL", "NONE"],

@@ -8,7 +8,8 @@ export const BOOL_SETTINGS = [
 
 /**
  * Upstream's DropsMode, by name. LINKED is what the miner does with an
- * unset value: only campaigns whose account link is in place progress.
+ * unset value: a campaign that needs a game account link progresses only
+ * once it is in place.
  */
 export const DROPS_MODES = ["NONE", "LINKED", "ALL"] as const;
 export type DropsMode = (typeof DROPS_MODES)[number];

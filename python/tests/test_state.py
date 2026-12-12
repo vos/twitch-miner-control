@@ -13,7 +13,15 @@ import requests
 from TwitchChannelPointsMiner.JsonParser import InvalidJsonShapeError
 from TwitchChannelPointsMiner.classes.gql.Errors import RetryError
 
+from helpers._session import _configure_settings
 from helpers.state import Handler, serve
+
+
+@pytest.fixture(autouse=True)
+def _miner_settings():
+    """What build_session does first: the queries a Handler prepares are
+    redacted for the log through Settings.logger."""
+    _configure_settings()
 
 
 def points_response(balance, channel_id="42", enabled=True, multipliers=(),
@@ -909,7 +917,7 @@ def test_drops_reports_the_next_unclaimed_drop():
     assert out["ok"] is True
     assert out["data"]["drops"]["alpha"] == {
         "id": "group-Crate", "name": "Crate", "minutes": 45, "required": 60, "claimable": False,
-        "linked": True, "linkUrl": None,
+        "linked": True, "linkRequired": False, "linkUrl": None,
         "benefits": ["Weapon Charm"], "endsAt": 1789473600000,
     }
 
@@ -933,6 +941,7 @@ def test_drops_says_when_the_game_account_is_not_linked():
     )))
     row = _next_drop_row(h, allowUnlinked=["alpha"])
     assert row["linked"] is False
+    assert row["linkRequired"] is True
     assert row["linkUrl"] == "https://example.com/link"
 
 
@@ -1020,20 +1029,34 @@ def test_drops_skips_a_drop_without_progress():
     assert _next_drop_row(h) is None
 
 
+_OFF_TWITCH = "https://example.com/link"
+
+
 def test_drops_skips_an_unlinked_campaign_by_default():
     """LINKED, the default mode: the miner will not progress a campaign
     whose game account is unconnected, so its bar would never move."""
-    h = _drops_handler(_campaign(_group("Crate", linked=False)))
+    h = _drops_handler(_campaign(_group("Crate", linked=False, link_url=_OFF_TWITCH)))
     assert _next_drop_row(h) is None
 
 
 def test_drops_reports_an_unlinked_campaign_where_the_mode_allows_it():
-    h = _drops_handler(_campaign(_group("Crate", linked=False)))
+    h = _drops_handler(_campaign(_group("Crate", linked=False, link_url=_OFF_TWITCH)))
     assert _next_drop_row(h, allowUnlinked=["alpha"])["name"] == "Crate"
 
 
+@pytest.mark.parametrize("link_url", [None, "", "https://www.twitch.tv/drops"])
+def test_drops_reports_a_campaign_with_nothing_to_link_by_default(link_url):
+    """Twitch calls these unconnected too, but there is no game account to
+    link, and the miner progresses them in LINKED mode."""
+    h = _drops_handler(_campaign(_group("Crate", linked=False, link_url=link_url)))
+    row = _next_drop_row(h)
+    assert row["name"] == "Crate"
+    assert row["linked"] is False
+    assert row["linkRequired"] is False
+
+
 def test_drops_allows_unlinked_campaigns_per_channel():
-    h = _drops_handler(_campaign(_group("Crate", linked=False)))
+    h = _drops_handler(_campaign(_group("Crate", linked=False, link_url=_OFF_TWITCH)))
     out = h.handle({
         "id": 1, "op": "drops", "streamers": {"alpha": "42", "beta": "43"},
         "allowUnlinked": ["beta"],
@@ -1242,10 +1265,22 @@ def test_inventory_reports_account_links_of_campaigns_in_progress():
     ])
     out = h.handle({"id": 1, "op": "inventory"})
     assert out["data"]["links"] == {
-        "c1": {"linked": False, "url": "https://example.com/link"},
-        "c2": {"linked": True, "url": None},
+        "c1": {"linked": False, "required": True, "url": "https://example.com/link"},
+        "c2": {"linked": True, "required": False, "url": None},
     }
     assert h.asked == []
+
+
+def test_inventory_says_a_link_is_not_required_where_there_is_nothing_to_link():
+    h = _links_handler([
+        SimpleNamespace(id="c1", time_based_drops=[], is_account_connected=False,
+                        account_link_url="https://www.twitch.tv/drops"),
+        SimpleNamespace(id="c2", time_based_drops=[], is_account_connected=False,
+                        account_link_url=None),
+    ])
+    links = h.handle({"id": 1, "op": "inventory"})["data"]["links"]
+    assert links["c1"]["required"] is False
+    assert links["c2"]["required"] is False
 
 
 def test_inventory_asks_channels_about_campaigns_not_started():
@@ -1255,9 +1290,9 @@ def test_inventory_asks_channels_about_campaigns_not_started():
     })
     out = h.handle({"id": 1, "op": "inventory", "channelIds": ["42", "43"]})
     assert out["data"]["links"] == {
-        "c1": {"linked": False, "url": "https://example.com/a"},
+        "c1": {"linked": False, "required": True, "url": "https://example.com/a"},
         # Linked when any reward is, as upstream counts it.
-        "c2": {"linked": True, "url": "https://example.com/b"},
+        "c2": {"linked": True, "required": False, "url": "https://example.com/b"},
     }
 
 
@@ -1279,7 +1314,9 @@ def test_inventory_skips_a_channel_whose_campaigns_failed():
     })
     out = h.handle({"id": 1, "op": "inventory", "channelIds": ["42", "43"]})
     assert out["ok"] is True
-    assert out["data"]["links"] == {"c2": {"linked": False, "url": None}}
+    assert out["data"]["links"] == {
+        "c2": {"linked": False, "required": False, "url": None},
+    }
 
 
 def test_inventory_link_probe_reports_auth_failure():
@@ -1296,9 +1333,9 @@ def _directory_handler(edges=None, error=None, payload=None):
     h = handler(balances={"alpha": 10}, live={"42": True})
     captured = {}
 
-    def fake_post(operation_name, request_json, parse):
-        captured["op"] = operation_name
-        captured["json"] = request_json
+    def fake_post(query, parse):
+        captured["op"] = query.name
+        captured["json"] = query.data
         if error is not None:
             raise error
         return parse(payload or {
@@ -1414,7 +1451,7 @@ def _earned_handler(campaigns=None, edges=None, error=None, timed_out=False):
     """
     h = _inventory_handler(campaigns)
 
-    def fake_post(operation_name, request_json, parse):
+    def fake_post(query, parse):
         if error is not None:
             raise error
         if timed_out:
@@ -1722,8 +1759,9 @@ class BatchingGQL(FakeGQL):
             parse_video_player_stream_info_overlay_channel_data=lambda r: r,
         )
 
-    def post_gql_request_batch(self, operation_name, request_json, parser):
-        self.batches.append((operation_name, len(request_json)))
+    def post_gql_request_batch(self, queries, parser):
+        operation_name = queries[0].name
+        self.batches.append((operation_name, len(queries)))
         if operation_name in self.fail_batches:
             raise RuntimeError("batch refused")
         answers = {
@@ -1734,7 +1772,7 @@ class BatchingGQL(FakeGQL):
             "DropChannelCampaignsProgress": lambda v: SimpleNamespace(
                 campaigns=[_campaign(_group("Crate", required=60, watched=45))]),
         }
-        return [answers[operation_name](r["variables"]) for r in request_json]
+        return [answers[operation_name](q.data["variables"]) for q in queries]
 
     def get_channel_points_context(self, username):
         self.singles += 1

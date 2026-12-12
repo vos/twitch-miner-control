@@ -22,6 +22,7 @@ from TwitchChannelPointsMiner.classes.events.Event import (
     Shutdown,
     StreamerOnline,
     StreamViewCount,
+    WatchStreakMilestoneProgress,
 )
 from TwitchChannelPointsMiner.classes.events.Events import Events
 from TwitchChannelPointsMiner.classes.events.Transformer import EventTransformer
@@ -300,6 +301,19 @@ def test_error_events_ring_with_their_context():
     )
     assert seen[0]["event"] == "ERROR"
     assert "Drops Claimer" in seen[0]["message"]
+
+
+def test_a_watch_streak_milestone_rings_with_its_progress():
+    seen = []
+    settings = LoggerSettings(save=False, emoji=False, translator=Translator(locales_dir()))
+    Settings.logger = settings
+    _send(
+        _handler(seen, message_transformer(settings, "me")),
+        WatchStreakMilestoneProgress(streamer=_streamer(), threshold=5, value="3"),
+    )
+    assert seen[0]["event"] == "WATCH_STREAK_MILESTONE_PROGRESS"
+    assert seen[0]["streamer"] == "forsen"
+    assert "3/5" in seen[0]["message"]
 
 
 def test_view_count_is_not_handled_by_the_manager():

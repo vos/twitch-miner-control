@@ -1776,6 +1776,16 @@ test("an event that only adds to the feed asks Twitch for nothing", async () => 
   expect(service.snapshot().streamers[0].lastActivity?.type).toBe("JOIN_RAID");
 });
 
+test("a watch streak milestone adds to the feed and asks Twitch for nothing", async () => {
+  const { service, request } = make([alpha(100)]);
+  await service.refresh();
+  service.ring("WATCH_STREAK_MILESTONE_PROGRESS", { streamer: "alpha", message: "3/5" });
+  await new Promise((r) => setTimeout(r, 80));
+  expect(request).toHaveBeenCalledOnce();
+  expect(service.snapshot().streamers[0].lastActivity?.type)
+    .toBe("WATCH_STREAK_MILESTONE_PROGRESS");
+});
+
 test("a stream going live still refreshes, for the stream id only Twitch has", async () => {
   vi.useFakeTimers();
   const { service, request } = make([alpha(100, false), alpha(100)]);
@@ -1808,7 +1818,7 @@ function withDrops(drops: object, roster = ["alpha"], responses: unknown[] = [al
 
 const moving = {
   id: "d1", name: "Crate", minutes: 21, required: 60, claimable: false,
-  benefits: [], endsAt: null, linked: true, linkUrl: null,
+  benefits: [], endsAt: null, linked: true, linkRequired: false, linkUrl: null,
 };
 const seenDrop = {
   id: "d1", name: "Crate", minutes: 21, required: 60, benefits: [], endsAt: null,

@@ -68,6 +68,12 @@ export type EarnedMap = Record<string, string[] | undefined>;
 /** Whether a campaign's game account is linked, and where to link it. */
 export interface AccountLink {
   linked: boolean;
+  /**
+   * Whether the miner needs the link: Twitch reports a campaign unlinked
+   * when there is nothing to link, too, and the miner progresses those in
+   * every drops mode. It claims only where `linked`.
+   */
+  required: boolean;
   url: string | null;
 }
 

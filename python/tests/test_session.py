@@ -1,5 +1,6 @@
 import os
 import pickle
+import sys
 
 import pytest
 
@@ -76,8 +77,8 @@ def test_build_session_configures_settings_logger():
     """Regression guard for "Internal Server Error" on every Streamers add.
 
     The miner's GQL layer redacts each request through
-    `Settings.logger.anonymiser` (Integration.py __redact_request_json and
-    error_context). `Settings` is a __slots__ class used as a namespace and
+    `Settings.logger.anonymiser` (PersistedQuery.redact as a query is
+    prepared, and error_context). `Settings` is a __slots__ class used as a namespace and
     is only ever populated by TwitchChannelPointsMiner.__init__, which the
     helpers deliberately never run. Without this, the very first GQL call
     raises `AttributeError: 'member_descriptor' object has no attribute
@@ -102,9 +103,8 @@ def test_build_session_configures_settings_logger():
 
 def test_gql_request_json_redaction_works_after_build_session():
     """Exercises the real redaction code path the fake GQL in test_state.py
-    cannot reach: `FakeGQL.get_id_from_login` never touches
-    Settings.logger, which is why the unit suite stayed green while every
-    real lookup failed.
+    cannot reach: the fakes never send a request, which is why the unit
+    suite stayed green while every real lookup failed.
     """
     _reset_settings_logger()
     import importlib
@@ -119,3 +119,30 @@ def test_gql_request_json_redaction_works_after_build_session():
     # The two attributes the redaction path actually calls.
     assert Settings.logger.anonymiser.username("shroud") is not None
     assert Settings.logger.anonymiser.strict in (True, False)
+
+    from TwitchChannelPointsMiner.classes.gql.data.request.Query import operations
+
+    query = operations.channel_points_context.prepare("shroud")
+    assert query.data["variables"] == {"channelLogin": "shroud"}
+    assert "channelLogin" in query.redacted_data["variables"]
+
+
+def test_build_session_takes_the_miners_debug_log_off_stdout():
+    """Importing the miner points the root logger at stdout at DEBUG, for
+    its own startup; only the miner's constructor, which the helpers never
+    run, takes that back. state.py's stdout is its NDJSON channel, and every
+    GQL request would otherwise be logged into it."""
+    import importlib
+    import logging
+
+    import helpers._session as session_module
+
+    logging.basicConfig(
+        handlers=[logging.StreamHandler(stream=sys.stdout)], level=logging.DEBUG, force=True
+    )
+    importlib.reload(session_module)
+    session_module.build_session("someone", "cookies")
+
+    assert not any(
+        getattr(h, "stream", None) is sys.stdout for h in logging.getLogger().handlers
+    )

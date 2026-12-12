@@ -134,13 +134,13 @@ from helpers.vendor import import_miner
 import_miner()
 from TwitchChannelPointsMiner import TwitchChannelPointsMiner as Miner
 from TwitchChannelPointsMiner.classes.Settings import Settings
-from TwitchChannelPointsMiner.constants import GQLOperations
+from TwitchChannelPointsMiner.classes.gql.data.request.Query import operations
 
 def mine(self, **kwargs):
     logging.getLogger("probe").info("format probe")
     self.queue_listener.stop()
     print("LESS", Settings.logger.less, flush=True)
-    print("INVENTORY", GQLOperations.Inventory["variables"], flush=True)
+    print("INVENTORY", operations.inventory.prepare().data["variables"], flush=True)
     os._exit(0)
 
 Miner.mine = mine

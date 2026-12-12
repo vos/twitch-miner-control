@@ -1107,16 +1107,28 @@ test("a campaign with nothing left to earn by watching is never stalled", async 
   expect(saveConfig).not.toHaveBeenCalled();
 });
 
-test("an unlinked campaign is not a stall while the miner skips unlinked ones", async () => {
+test("an unlinked campaign is not a stall while the miner skips it", async () => {
   // Other channels would not link the account.
   const { engine, saveConfig, advance } = stallSetup({
-    inventory: { ...progressAt(10), links: { c1: { linked: false, url: null } } },
+    inventory: { ...progressAt(10), links: { c1: { linked: false, required: true, url: "https://example.com/link" } } },
   });
   for (let i = 0; i < 4; i++) {
     await engine.pass("timer");
     advance(STALL_AFTER_MS);
   }
   expect(saveConfig).not.toHaveBeenCalled();
+});
+
+test("an unlinked campaign with nothing to link can stall", async () => {
+  // Twitch reports these unlinked too, and the miner progresses them in
+  // the default mode, so no progress is a real stall.
+  const { engine, saveConfig, advance } = stallSetup({
+    inventory: { ...progressAt(10), links: { c1: { linked: false, required: false, url: null } } },
+  });
+  await engine.pass("timer");
+  advance(STALL_AFTER_MS);
+  await engine.pass("timer");
+  expect(written(saveConfig).streamers.map((s) => s.username)).toEqual(["alpha", "gamma"]);
 });
 
 test("an unlinked campaign can stall when the miner progresses all campaigns", async () => {
@@ -1126,7 +1138,7 @@ test("an unlinked campaign can stall when the miner progresses all campaigns", a
       streamers: [manual("alpha"), owned("beta", "s1")] as never,
       subscriptions: [sub({ poolSize: 1 })],
     },
-    inventory: { ...progressAt(10), links: { c1: { linked: false, url: null } } },
+    inventory: { ...progressAt(10), links: { c1: { linked: false, required: true, url: "https://example.com/link" } } },
   });
   await engine.pass("timer");
   advance(STALL_AFTER_MS);

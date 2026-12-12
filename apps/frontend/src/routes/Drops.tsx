@@ -235,6 +235,12 @@ function subscriptionGame(
  * The engine gives such a subscription no channels until then, so the
  * row says when they will come rather than "nobody is streaming".
  */
+/** Whether the campaign waits on a game account the user has not linked. */
+function needsLink(c: ResolvedCampaign | undefined): boolean {
+  const link = c?.accountLink;
+  return link?.linked === false && link.required;
+}
+
 function subscriptionOpensAt(
   sub: SubscriptionRow,
   campaigns: ResolvedCampaign[],
@@ -1145,8 +1151,7 @@ export function Drops({ jump = null }: {
                         .find((c) => c.id === sub.targetId)?.game?.id,
                     )}
                     opensAt={subscriptionOpensAt(sub, data.campaigns, Date.now())}
-                    unlinked={data.campaigns.find((c) => c.id === sub.targetId)
-                      ?.accountLink?.linked === false}
+                    unlinked={needsLink(data.campaigns.find((c) => c.id === sub.targetId))}
                     onOpen={() => setJumpedTo(sub.targetId)}
                     // Keyed to the campaign, not "panel": the card for
                     // this same subscription must go inert too, or it

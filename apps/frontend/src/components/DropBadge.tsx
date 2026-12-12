@@ -33,7 +33,8 @@ export function DropBadge({ drop }: { drop: Drop }) {
   const endsAt = drop.endsAt ?? null;
   // ALL mode earns an unlinked campaign's drops, but the miner only claims
   // on a linked account, so a finished one is not ready for anything yet.
-  const unlinked = drop.linked === false;
+  // A campaign with no game account to link is reported unlinked too.
+  const unlinked = drop.linked === false && drop.linkRequired === true;
   const ready = drop.claimable && !unlinked;
 
   return (

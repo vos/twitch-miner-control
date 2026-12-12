@@ -43,7 +43,12 @@ from TwitchChannelPointsMiner.classes.gql.Errors import GQLError, RetryError
 from TwitchChannelPointsMiner.classes.gql import Integration
 from TwitchChannelPointsMiner.classes.gql.Integration import GQL, GQLFactory
 from TwitchChannelPointsMiner.classes.gql.data.Parser import Parser
-from TwitchChannelPointsMiner.constants import CLIENT_ID, CLIENT_VERSION, GQLOperations
+from TwitchChannelPointsMiner.classes.gql.data.request.Query import (
+    GQLQuery,
+    Inventory,
+    operations,
+)
+from TwitchChannelPointsMiner.constants import CLIENT_ID, CLIENT_VERSION
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -97,33 +102,81 @@ def test_selector_builders_we_map_priorities_onto():
 
 
 def test_operations_we_batch():
-    """state.py batches these, keyed by the variables each single call sends."""
-    for name, parser in (
-        ("ChannelPointsContext", "parse_channel_points_context_response"),
-        ("WithIsStreamLiveQuery", "parse_with_is_stream_live_query"),
-        ("DropChannelCampaignsProgress", "parse_drop_channel_campaigns_progress"),
-        ("VideoPlayerStreamInfoOverlayChannel",
-         "parse_video_player_stream_info_overlay_channel_data"),
+    """state.py batches these, preparing each from the one item it asks
+    about, and falls back to the single call of the same name."""
+    for operation, name, parser, single in (
+        (operations.channel_points_context, "ChannelPointsContext",
+         "parse_channel_points_context_response", "get_channel_points_context"),
+        (operations.with_is_stream_live, "WithIsStreamLiveQuery",
+         "parse_with_is_stream_live_query", "with_is_stream_live_query"),
+        (operations.drop_channel_campaigns_progress, "DropChannelCampaignsProgress",
+         "parse_drop_channel_campaigns_progress", "drop_channel_campaigns_progress"),
+        (operations.video_player_stream_info_overlay_channel,
+         "VideoPlayerStreamInfoOverlayChannel",
+         "parse_video_player_stream_info_overlay_channel_data",
+         "video_player_stream_info_overlay_channel"),
     ):
-        assert getattr(GQLOperations, name)["operationName"] == name
+        assert operation.name == name
+        assert len(params(operation.prepare)) == 1, name
         assert callable(getattr(Parser, parser))
-    assert params(GQL.post_gql_request_batch) == [
-        "self", "operation_name", "request_json", "parser",
-    ]
+        assert len(params(getattr(GQL, single))) == 2, single
+    assert params(GQL.post_gql_request_batch) == ["self", "queries", "parser"]
+
+
+def test_our_own_queries_are_built_like_the_miners():
+    """state.py's directory query subclasses PersistedQuery, so the GQL
+    layer sends and logs it like any of its own."""
+    from helpers.state import DirectoryPageGame
+
+    query = DirectoryPageGame().prepare("some-game", 30)
+    assert isinstance(query, GQLQuery)
+    assert query.data["operationName"] == query.name == "DirectoryPage_Game"
+    assert query.data["variables"]["slug"] == "some-game"
 
 
 def test_processes_ask_for_the_inventory_without_earned_rewards():
     """import_miner() turns this off; the miner reads only campaigns in
-    progress, and a timeout on the rewards fails its whole parse."""
-    assert GQLOperations.Inventory["variables"] == {"fetchRewardCampaigns": False}
+    progress, and a timeout on the rewards fails its whole parse. The miner
+    prepares the query with no arguments, so changing the default is enough."""
+    assert "operations.inventory.prepare()" in inspect.getsource(GQL)
+    assert operations.inventory.prepare().data["variables"] == {
+        "fetchRewardCampaigns": False,
+    }
 
 
 def test_our_inventory_query_is_the_miners_with_rewards_on():
-    """state.py's raw copy stays on the hash the miner uses."""
-    from helpers.state import _INVENTORY_QUERY
+    """state.py asks the miner's own Inventory operation for the rewards."""
+    assert params(Inventory.prepare) == ["self", "fetch_reward_campaigns"]
+    query = operations.inventory.prepare(fetch_reward_campaigns=True)
+    assert query.data["variables"] == {"fetchRewardCampaigns": True}
 
-    assert _INVENTORY_QUERY["extensions"] == GQLOperations.Inventory["extensions"]
-    assert _INVENTORY_QUERY["variables"] == {"fetchRewardCampaigns": True}
+
+def test_the_account_link_rule_state_py_reuses():
+    """helpers/state.py's _link_required calls Campaign.requires_account_link
+    on a namespace holding only the two attributes it reads, and reports
+    the answer as whether the miner holds a campaign back."""
+    from types import SimpleNamespace
+
+    from TwitchChannelPointsMiner.classes.entities.Campaign import Campaign
+
+    def required(connected, url):
+        return Campaign.requires_account_link(
+            SimpleNamespace(is_account_connected=connected, account_link_url=url)
+        )
+
+    assert required(False, "https://example.com/link") is True
+    assert required(False, None) is False
+    assert required(False, "") is False
+    assert required(False, "https://www.twitch.tv/drops") is False
+    assert required(True, "https://example.com/link") is False
+    assert "requires_account_link" in inspect.getsource(Campaign.progressable)
+
+
+def test_the_miner_claims_only_on_a_connected_account():
+    """The `linked` the helper reports is the miner's claim gate."""
+    from TwitchChannelPointsMiner.classes.systems.Drops import DropsSystem
+
+    assert "campaign.is_account_connected" in inspect.getsource(DropsSystem.claim_all_drops)
 
 
 def test_inventory_parser_needs_only_the_campaigns_in_progress():
@@ -213,6 +266,11 @@ def test_events_we_rely_on_exist():
         "CHAT_MENTION",
         "GIFT_SUB_RECEIVED",
         "CHANGING_WATCH_SLOTS",
+        # state/service.ts settles these without asking Twitch.
+        "WATCH_STREAK_PROGRESS",
+        "WATCH_STREAK_MISSING",
+        "WATCH_STREAK_RECOVERY",
+        "WATCH_STREAK_MILESTONE_PROGRESS",
     ]:
         assert Events.has_name(name), name
 
@@ -239,7 +297,8 @@ def test_client_session_and_gql_construction():
     assert params(GQL.get_id_from_login) == ["self", "streamer_username"]
     assert params(GQL.channel_follows) == ["self", "limit", "order"]
     assert params(GQL.gift_subs) == ["self", "limit"]
-    assert params(GQL.post_gql_request_batch) == ["self", "operation_name", "request_json", "parser"]
+    assert params(GQL.post_gql_request_single) == ["self", "prepared_query", "parse"]
+    assert params(GQL.post_gql_request_batch) == ["self", "queries", "parser"]
 
 
 def test_streamer_settings_fields_we_expose():
@@ -300,12 +359,14 @@ def test_settings_logger_is_not_populated_by_merely_importing_the_miner():
 
 
 def test_gql_redaction_depends_on_settings_logger():
-    """The specific upstream coupling the fix exists to satisfy: the GQL
-    request path reads `Settings.logger.anonymiser`. Pinned as source text
-    because it happens inside a private method that cannot be called without
-    a live session."""
-    source = inspect.getsource(Integration)
-    assert "Settings.logger.anonymiser" in source
+    """The specific upstream coupling the fix exists to satisfy: preparing a
+    query and posting it both read `Settings.logger.anonymiser`. Pinned as
+    source text because the post happens inside a private method that
+    cannot be called without a live session."""
+    from TwitchChannelPointsMiner.classes.gql.data.request import Query
+
+    assert "Settings.logger.anonymiser" in inspect.getsource(Query)
+    assert "Settings.logger.anonymiser" in inspect.getsource(Integration)
 
 
 def test_get_id_from_login_cannot_report_a_missing_user_as_an_empty_id():

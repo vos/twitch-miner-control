@@ -35,8 +35,11 @@ export interface ResolvedCampaign {
    * earned is claimed or claimable. Wider than status "collected".
    */
   complete: boolean;
-  /** Whether the game account is linked; null when Twitch has not said. */
-  accountLink?: { linked: boolean; url: string | null } | null;
+  /**
+   * Whether the game account is linked, and whether there is one to link;
+   * null when Twitch has not said.
+   */
+  accountLink?: { linked: boolean; required: boolean; url: string | null } | null;
 }
 
 const STATUS: Record<CampaignStatus, { label: string; colour: string }> = {
@@ -324,9 +327,11 @@ export function CampaignCard({
     : campaign.complete
       ? "Every drop here is already earned"
       : null;
-  // Only where linking would still earn something.
-  const unlinked = campaign.accountLink?.linked === false && finished === null
-    ? campaign.accountLink
+  // Only where there is an account to link and linking would still earn
+  // something.
+  const link = campaign.accountLink;
+  const unlinked = link?.linked === false && link.required && finished === null
+    ? link
     : null;
   const elapsed = elapsedPercent(campaign.startsAt, campaign.endsAt, now);
   const { claimed, obtainable } = claimedCount(campaign.drops);

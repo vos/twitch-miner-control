@@ -679,7 +679,7 @@ test("a subscription to an unlinked campaign is marked, and its card warns", asy
   body = {
     ...payload,
     campaigns: payload.campaigns.map((c, i) => (i === 0
-      ? { ...c, accountLink: { linked: false, url: "https://example.com/link" } }
+      ? { ...c, accountLink: { linked: false, required: true, url: "https://example.com/link" } }
       : c)),
   };
   withSubs([asSub({ targetId: payload.campaigns[0].id })]);

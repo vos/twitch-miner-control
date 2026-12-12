@@ -47,10 +47,20 @@ def _light_inventory() -> None:
     while answering the rest, which then costs the whole inventory sync, and
     the miner retries it on every drop progress update for as long as that
     lasts. helpers/state.py asks for the rewards in a request of its own.
-    """
-    from TwitchChannelPointsMiner.constants import GQLOperations
 
-    GQLOperations.Inventory["variables"] = {"fetchRewardCampaigns": False}
+    The miner calls `operations.inventory.prepare()` with no arguments, so
+    the default is what changes; a caller passing the flag still gets it.
+    """
+    from TwitchChannelPointsMiner.classes.gql.data.request.Query import (
+        Inventory,
+        operations,
+    )
+
+    class LightInventory(Inventory):
+        def prepare(self, fetch_reward_campaigns: bool = False):
+            return super().prepare(fetch_reward_campaigns)
+
+    operations.inventory = LightInventory()
 
 
 def import_miner() -> str:

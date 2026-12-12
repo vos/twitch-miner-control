@@ -3,12 +3,12 @@
 One request per stdin line, one response per stdout line. Reads go through
 the miner's own GQL layer so persisted-query hashes stay upstream's problem.
 """
-import copy
 import datetime
 import json
 import os
 import re
 import sys
+from types import SimpleNamespace
 
 # `python/` for the helpers package, `vendor/miner` for the miner package.
 # These must run at import time, not inside main(): production spawns this
@@ -31,8 +31,12 @@ from helpers.vendor import import_miner
 import_miner()
 
 from TwitchChannelPointsMiner.JsonParser import InvalidJsonShapeError
+from TwitchChannelPointsMiner.classes.entities.Campaign import Campaign
 from TwitchChannelPointsMiner.classes.gql.Errors import GQLError
-from TwitchChannelPointsMiner.constants import GQLOperations
+from TwitchChannelPointsMiner.classes.gql.data.request.Query import (
+    PersistedQuery,
+    operations,
+)
 
 # The most requests one GQL batch holds, the size upstream itself sends.
 _BATCH_SIZE = 20
@@ -221,6 +225,20 @@ def _link_url(campaign) -> str | None:
     )
 
 
+def _link_required(connected: bool, url: str | None) -> bool:
+    """Whether the miner holds a campaign back until its account is linked.
+
+    Twitch reports a campaign unconnected even when there is nothing to
+    link: no link URL, or one on twitch.tv. The miner progresses those
+    whatever claim_drops says, so the rule is upstream's own
+    (Campaign.requires_account_link), applied to the campaign's real link
+    URL.
+    """
+    return Campaign.requires_account_link(
+        SimpleNamespace(is_account_connected=connected, account_link_url=url)
+    )
+
+
 def _next_drop(campaigns: list, allow_unlinked: bool) -> dict | None:
     """The nearest unclaimed drop across a channel's campaigns.
 
@@ -233,9 +251,9 @@ def _next_drop(campaigns: list, allow_unlinked: bool) -> dict | None:
     API happened to list first.
 
     Only what the miner can progress qualifies, or the card shows a bar
-    that never moves: an unlinked campaign outside ALL mode, a drop earned
-    by subscribing, and one that needs a subscription on top of the watch
-    time all stay off it.
+    that never moves: a campaign that needs a link it lacks outside ALL
+    mode, a drop earned by subscribing, and one that needs a subscription
+    on top of the watch time all stay off it.
 
     A drop is skipped once claimed: it is no longer something the viewer
     can earn, and reporting it would put a finished bar on the card.
@@ -246,7 +264,9 @@ def _next_drop(campaigns: list, allow_unlinked: bool) -> dict | None:
     """
     remaining = []
     for campaign in campaigns:
-        if not allow_unlinked and not _is_linked(campaign):
+        if not allow_unlinked and _link_required(
+            _is_linked(campaign), _link_url(campaign)
+        ):
             continue
         for group in campaign.reward_groups:
             edge = group.self_edge
@@ -271,9 +291,10 @@ def _next_drop(campaigns: list, allow_unlinked: bool) -> dict | None:
         "minutes": min(edge.current_minutes_watched, required),
         "required": required,
         "claimable": edge.status == "CLAIMABLE",
-        # ALL mode earns an unlinked campaign's drops, but the miner claims
-        # only on a linked account, so the card has to say so.
+        # The miner claims only on a connected account, so the card says
+        # when a drop it earns will wait for one.
         "linked": _is_linked(campaign),
+        "linkRequired": _link_required(_is_linked(campaign), _link_url(campaign)),
         "linkUrl": _link_url(campaign),
         # What the drop actually awards. Twitch lists one reward per
         # benefit instance, so a drop granting two of an item repeats the
@@ -307,34 +328,30 @@ def _next_drop(campaigns: list, allow_unlinked: bool) -> dict | None:
 # `freeformTags`, does not work: the drops tag is localised per channel
 # ("DropsAktiviert", "DropyZapnute"), so it silently misses most of them
 # and can empty a pool for a game whose channels do carry the campaign.
-_DIRECTORY_QUERY = {
-    "operationName": "DirectoryPage_Game",
-    "extensions": {
-        "persistedQuery": {
-            "version": 1,
-            "sha256Hash":
-                "86bcceb4e8b1a51256ff8eed8bd8aae4acacf80d737efe904f84f3aeadf8cafd",
-        }
-    },
-}
+class DirectoryPageGame(PersistedQuery):
+    name = "DirectoryPage_Game"
+    sha256_hash = "86bcceb4e8b1a51256ff8eed8bd8aae4acacf80d737efe904f84f3aeadf8cafd"
+
+    def prepare(self, slug: str, limit: int):
+        return self.with_variables({
+            "imageWidth": 50,
+            "slug": slug,
+            "options": {
+                "sort": "RELEVANCE",
+                "recommendationsContext": {"platform": "web"},
+                "requestID": "JIRA-VXP-2397",
+                "freeformTags": None,
+                "tags": [],
+                "broadcasterLanguages": [],
+                "systemFilters": ["DROPS_ENABLED"],
+            },
+            "sortTypeIsRecency": False,
+            "limit": limit,
+            "includeCostreaming": True,
+        })
 
 
-# The same operation the vendored client issues for progress, asking also
-# for the half its parser discards. Kept here rather than imported from the
-# miner's constants because the two differ: fetchRewardCampaigns is what
-# makes earnedDropRewards present at all, and helpers/vendor.py turns it off
-# for the client.
-_INVENTORY_QUERY = {
-    "operationName": "Inventory",
-    "variables": {"fetchRewardCampaigns": True},
-    "extensions": {
-        "persistedQuery": {
-            "version": 1,
-            "sha256Hash":
-                "3ab317a5753b25125f47d4ce962ebe928ff4e85047b77508340c94ebc20b6230",
-        }
-    },
-}
+_DIRECTORY = DirectoryPageGame()
 
 
 def _epoch_ms(iso: object) -> int | None:
@@ -578,11 +595,11 @@ class Handler:
         return {"username": username, "channelId": channel_id,
                 "exists": bool(channel_id)}
 
-    def _fetch_all(self, items, operation, variables, parser, single) -> dict:
+    def _fetch_all(self, items, query: PersistedQuery, parser, single) -> dict:
         """One answer per item, as few requests as Twitch will take.
 
-        `operation` is the persisted query, `variables` builds each item's
-        variables, `parser` names the miner's parser for one answer, and
+        `query` is one of the miner's operations, whose prepare() takes
+        the item, `parser` names the miner's parser for one answer, and
         `single` names the GQL method that asks about one item.
 
         Twitch answers a batch as a whole, and one unparseable answer fails
@@ -596,12 +613,9 @@ class Handler:
         for start in range(0, len(items), _BATCH_SIZE):
             chunk = items[start:start + _BATCH_SIZE]
             try:
-                requests_json = [
-                    {**copy.deepcopy(operation), "variables": variables(item)}
-                    for item in chunk
-                ]
                 answers = gql.post_gql_request_batch(
-                    operation["operationName"], requests_json, getattr(gql.parser, parser)
+                    [query.prepare(item) for item in chunk],
+                    getattr(gql.parser, parser),
                 )
                 if len(answers) != len(chunk):
                     raise ValueError("batch answered a different number of requests")
@@ -622,8 +636,7 @@ class Handler:
         """DropChannelCampaignsProgress per channel id; see _fetch_all."""
         return self._fetch_all(
             channel_ids,
-            GQLOperations.DropChannelCampaignsProgress,
-            lambda channel_id: {"channelID": channel_id},
+            operations.drop_channel_campaigns_progress,
             "parse_drop_channel_campaigns_progress",
             "drop_channel_campaigns_progress",
         )
@@ -631,8 +644,7 @@ class Handler:
     def _state(self, usernames: list[str]) -> list[dict]:
         contexts = self._fetch_all(
             usernames,
-            GQLOperations.ChannelPointsContext,
-            lambda username: {"channelLogin": username},
+            operations.channel_points_context,
             "parse_channel_points_context_response",
             "get_channel_points_context",
         )
@@ -644,8 +656,7 @@ class Handler:
         })
         streams = self._fetch_all(
             channel_ids,
-            GQLOperations.WithIsStreamLiveQuery,
-            lambda channel_id: {"id": channel_id},
+            operations.with_is_stream_live,
             "parse_with_is_stream_live_query",
             "with_is_stream_live_query",
         )
@@ -669,8 +680,7 @@ class Handler:
         """
         answers = self._fetch_all(
             usernames,
-            GQLOperations.VideoPlayerStreamInfoOverlayChannel,
-            lambda username: {"channel": username},
+            operations.video_player_stream_info_overlay_channel,
             "parse_video_player_stream_info_overlay_channel_data",
             "video_player_stream_info_overlay_channel",
         )
@@ -795,9 +805,11 @@ class Handler:
     def _links(self, inventory, channel_ids: list) -> dict:
         """Whether each campaign's game account is linked, by campaign id.
 
-        {"linked": bool, "url": str | None}. Upstream's default drops mode
-        (LINKED) progresses only linked campaigns, so an unlinked one makes
-        no progress however long its channel is watched.
+        {"linked": bool, "required": bool, "url": str | None}. Upstream's
+        default drops mode (LINKED) skips a campaign whose link is
+        `required` and missing, so it makes no progress however long its
+        channel is watched; see _link_required. The miner claims only where
+        `linked`.
 
         The inventory says so for every campaign in progress. A campaign
         never started is not in it -- and an unlinked campaign is exactly
@@ -819,18 +831,23 @@ class Handler:
                     r for g in campaign.reward_groups for r in g.rewards
                 ]
                 urls = [r.account_link_url for r in rewards if r.account_link_url]
+                linked = any(r.is_account_connected for r in rewards)
+                url = urls[0] if urls else None
                 out[campaign.id] = {
-                    "linked": any(r.is_account_connected for r in rewards),
-                    "url": urls[0] if urls else None,
+                    "linked": linked,
+                    "required": _link_required(linked, url),
+                    "url": url,
                 }
         for campaign in getattr(inventory, "campaigns", None) or []:
             campaign_id = getattr(campaign, "id", None)
             linked = getattr(campaign, "is_account_connected", None)
             if campaign_id is None or linked is None:
                 continue
+            url = getattr(campaign, "account_link_url", None)
             out[campaign_id] = {
                 "linked": bool(linked),
-                "url": getattr(campaign, "account_link_url", None),
+                "required": _link_required(bool(linked), url),
+                "url": url,
             }
         return out
 
@@ -854,10 +871,12 @@ class Handler:
         while an auth failure still propagates, since that is about the
         session rather than about this query.
         """
-        request = copy.deepcopy(_INVENTORY_QUERY)
         try:
+            # The flag is explicit: helpers/vendor.py turns it off by
+            # default for the miner's own inventory sync.
             return self.session.gql.post_gql_request_single(
-                _INVENTORY_QUERY["operationName"], request, _claimed_rewards
+                operations.inventory.prepare(fetch_reward_campaigns=True),
+                _claimed_rewards,
             )
         except Exception as exc:
             if _is_auth_error(exc):
@@ -872,24 +891,6 @@ class Handler:
         not complete is in no position to make it -- the caller turns the
         raise into a degraded resolution that keeps its existing pool.
         """
-        request = copy.deepcopy(_DIRECTORY_QUERY)
-        request["variables"] = {
-            "imageWidth": 50,
-            "slug": slug,
-            "options": {
-                "sort": "RELEVANCE",
-                "recommendationsContext": {"platform": "web"},
-                "requestID": "JIRA-VXP-2397",
-                "freeformTags": None,
-                "tags": [],
-                "broadcasterLanguages": [],
-                "systemFilters": ["DROPS_ENABLED"],
-            },
-            "sortTypeIsRecency": False,
-            "limit": limit,
-            "includeCostreaming": True,
-        }
-
         def parse(payload):
             data = (payload or {}).get("data") or {}
             game_node = data.get("game")
@@ -899,7 +900,7 @@ class Handler:
             return streams.get("edges") or []
 
         edges = self.session.gql.post_gql_request_single(
-            _DIRECTORY_QUERY["operationName"], request, parse
+            _DIRECTORY.prepare(slug, limit), parse
         )
         # No game at all: a rejected query, such as a rotated hash, or an
         # unknown slug. A game nobody is streaming still answers with one.
