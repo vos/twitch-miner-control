@@ -32,15 +32,27 @@ const SOURCE_ORIGIN = "https://twitch-drops.fenrisapps.com";
 const TIMEOUT_MS = 20_000;
 
 /**
- * Game pages fetched at once.
- *
- * A sweep is ~90 pages, all prerendered and served from the tracker's
- * edge cache, but with a long tail -- a few take 2-4s. Someone is
- * watching a spinner for the whole sweep: four at a time measured
- * 23-25s, eight 11-15s. Eight is still a light load on a cached site
- * read once a day.
+ * The tracker sits behind a Cloudflare rate limit (HTTP 429, "error code:
+ * 1015"). Eight pages at once tripped it; one request started every
+ * 500ms -- 100 pages in a row -- did not. So requests start at that pace
+ * however fast pages answer, and a sweep of ~125 pages takes about a
+ * minute.
  */
-const CONCURRENCY = 8;
+const SPACING_MS = 500;
+
+/**
+ * Game pages in flight at once. Only for the long tail -- most pages
+ * answer in ~100ms, a few take 2-4s -- since SPACING_MS sets the rate.
+ */
+const CONCURRENCY = 4;
+
+/**
+ * How long to wait out a 429 before each retry, at least what its
+ * Retry-After asks. Longer than that header says: a block outlasted the
+ * "3" it advertised by over a minute. Past the last, the sweep fails and
+ * the catalogue keeps serving its previous list.
+ */
+const RATE_LIMIT_WAITS_MS = [15_000, 30_000, 60_000];
 
 /**
  * The source is a React Server Component stream, not an API. Asking for
@@ -151,6 +163,16 @@ function endOfValue(text: string, open: number): number {
   throw new Error("array is not terminated");
 }
 
+/** The JSON value starting at `open` in an RSC stream, parsed. */
+function parseValue(body: string, open: number): unknown {
+  const raw = body.slice(open, endOfValue(body, open) + 1);
+  // RSC prefixes dates with "$D", which no JSON date parser accepts.
+  return JSON.parse(raw.replace(
+    /"\$D(\d{4}-\d{2}-\d{2}T[^"]*)"/g,
+    (_whole, iso: string) => `"${iso}"`,
+  ));
+}
+
 /**
  * Every array embedded under `key` in an RSC stream, parsed.
  *
@@ -163,13 +185,32 @@ function arraysAt(body: string, key: string): unknown[][] {
   const out: unknown[][] = [];
   for (let at = body.indexOf(needle); at !== -1; at = body.indexOf(needle, at + 1)) {
     const open = at + needle.length - 1;
-    const raw = body.slice(open, endOfValue(body, open) + 1);
-    // RSC prefixes dates with "$D", which no JSON date parser accepts.
-    const cleaned = raw.replace(
-      /"\$D(\d{4}-\d{2}-\d{2}T[^"]*)"/g,
-      (_whole, iso: string) => `"${iso}"`,
-    );
-    out.push(JSON.parse(cleaned) as unknown[]);
+    out.push(parseValue(body, open) as unknown[]);
+  }
+  return out;
+}
+
+/**
+ * Every array in an RSC stream whose entries carry `field`, under any key.
+ *
+ * For data found by its shape where the key it sits under is the
+ * source's own naming, which has changed before. An array that does not
+ * parse is not one of them: the stream also holds rendered markup.
+ */
+function arraysHolding(body: string, field: string): unknown[][] {
+  const out: unknown[][] = [];
+  for (const match of body.matchAll(/"[^"\\]+":\[/g)) {
+    const open = match.index + match[0].length - 1;
+    let list: unknown;
+    try {
+      list = parseValue(body, open);
+    } catch {
+      continue;
+    }
+    if (Array.isArray(list)
+        && list.some((c) => typeof c === "object" && c !== null && field in c)) {
+      out.push(list);
+    }
   }
   return out;
 }
@@ -252,6 +293,7 @@ const NOTHING_FEATURED: Featured = {
 
 interface FeaturedCampaign {
   id?: string;
+  endAt?: string;
   game?: { urlSlug?: string } | null;
   owner?: { name?: string; type?: string } | null;
 }
@@ -263,26 +305,30 @@ interface FeaturedCampaign {
  * whose next campaign has not opened yet shows there with none. The home
  * page's "Scheduled campaigns" section is the only place those appear.
  *
- * It is also the only place naming a campaign's owner: read from the
- * arrays carrying timeBasedDrops, as the home page alone still uses
- * Twitch's own shape. The game pages name none, and the index's
- * game-level publisher is the tracker's guess -- right for all but one
- * of 31 featured campaigns checked, but that one, Hunt: Showdown, reads
- * "Twitch Gaming" for a campaign Crytek runs.
+ * It is also the only place naming a campaign's owner, as the home page
+ * alone still uses Twitch's own shape. The game pages name none, and the
+ * index's game-level publisher is the tracker's guess -- right for all
+ * but one of 31 featured campaigns checked, but that one, Hunt:
+ * Showdown, reads "Twitch Gaming" for a campaign Crytek runs.
+ *
+ * The campaigns are the entries carrying timeBasedDrops, whatever the
+ * section holding them is called: running, scheduled and recently ended
+ * ones sit in sections of their own. An ended campaign adds no game to
+ * sweep, as its page would add nothing, but still names the studio
+ * behind its game where no running or scheduled campaign does.
  */
-export function extractFeatured(body: string): Featured {
-  const lists = arraysAt(body, "campaigns").filter((list) =>
-    list.some((c) => typeof c === "object" && c !== null && "timeBasedDrops" in c),
-  );
-  if (lists.length === 0) {
+export function extractFeatured(body: string, now: number): Featured {
+  const featured = arraysHolding(body, "timeBasedDrops").flat() as FeaturedCampaign[];
+  if (featured.length === 0) {
     throw new Error("no campaigns on the home page; the source format changed");
   }
+  const ended = (c: FeaturedCampaign) => (epochMs(c.endAt) ?? Infinity) <= now;
   const slugs = new Set<string>();
   const owners = new Map<string, CampaignOwner>();
   const gameOwners = new Map<string, CampaignOwner>();
-  for (const c of lists.flat() as FeaturedCampaign[]) {
+  for (const c of [...featured.filter((c) => !ended(c)), ...featured.filter(ended)]) {
     const slug = c.game?.urlSlug;
-    if (nonEmpty(slug)) slugs.add(slug);
+    if (nonEmpty(slug) && !ended(c)) slugs.add(slug);
     if (!nonEmpty(c.owner?.name)) continue;
     const owner = { name: c.owner.name, type: c.owner.type ?? "" };
     if (nonEmpty(c.id)) owners.set(c.id, owner);
@@ -380,17 +426,65 @@ export interface FetchCampaignsOptions {
    * games, whose history is wanted most when they are between campaigns.
    */
   alsoGameIds?: readonly string[];
+  sleep?: (ms: number) => Promise<void>;
 }
 
-async function fetchRsc(fetchImpl: typeof fetch, url: string): Promise<string> {
-  const res = await fetchImpl(url, {
-    headers: RSC_HEADERS,
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  if (!res.ok) {
-    throw new Error(`campaign source returned HTTP ${res.status} for ${url}`);
+/** When each request of one sweep may start; see SPACING_MS. */
+interface Pacer {
+  /** Resolves when the next request may start. */
+  turn(): Promise<void>;
+  /**
+   * Holds back every request not yet started, after a 429. Requests
+   * already in flight when it hit are refused too; they join this hold
+   * rather than adding their own.
+   */
+  hold(ms: number): void;
+}
+
+function pacer(sleep: (ms: number) => Promise<void>): Pacer {
+  let next = Promise.resolve();
+  let holding = false;
+  return {
+    turn() {
+      const slot = next;
+      next = slot.then(() => sleep(SPACING_MS));
+      return slot;
+    },
+    hold(ms) {
+      if (holding) return;
+      holding = true;
+      next = next.then(() => sleep(ms)).then(() => { holding = false; });
+    },
+  };
+}
+
+class RateLimited extends Error {}
+
+/** Seconds from a Retry-After header, in ms; 0 when absent or a date. */
+function retryAfterMs(res: Response): number {
+  const seconds = Number(res.headers?.get("retry-after"));
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
+}
+
+async function fetchRsc(fetchImpl: typeof fetch, url: string, pace: Pacer): Promise<string> {
+  for (let attempt = 0; ; attempt += 1) {
+    await pace.turn();
+    const res = await fetchImpl(url, {
+      headers: RSC_HEADERS,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (res.status === 429) {
+      if (attempt === RATE_LIMIT_WAITS_MS.length) {
+        throw new RateLimited(`campaign source is rate-limiting requests (HTTP 429 for ${url})`);
+      }
+      pace.hold(Math.max(RATE_LIMIT_WAITS_MS[attempt]!, retryAfterMs(res)));
+      continue;
+    }
+    if (!res.ok) {
+      throw new Error(`campaign source returned HTTP ${res.status} for ${url}`);
+    }
+    return res.text();
   }
-  return res.text();
 }
 
 /**
@@ -406,13 +500,15 @@ async function fetchRsc(fetchImpl: typeof fetch, url: string): Promise<string> {
 export async function fetchCampaigns(
   {
     fetchImpl = fetch, origin = SOURCE_ORIGIN, now = Date.now, alsoGameIds = [],
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   }: FetchCampaignsOptions = {},
 ): Promise<SourceSnapshot> {
+  const pace = pacer(sleep);
   const [index, home] = await Promise.all([
-    fetchRsc(fetchImpl, `${origin}/games`),
-    fetchRsc(fetchImpl, `${origin}/`),
+    fetchRsc(fetchImpl, `${origin}/games`, pace),
+    fetchRsc(fetchImpl, `${origin}/`, pace),
   ]);
-  const featured = extractFeatured(home);
+  const featured = extractFeatured(home, now());
   const featuredSlugs = new Set(featured.slugs);
   const also = new Set(alsoGameIds);
   const listed = extractGames(index);
@@ -436,10 +532,13 @@ export async function fetchCampaigns(
       next += 1;
       const game = games[i]!;
       const url = `${origin}/games/${encodeURIComponent(game.urlSlug!)}`;
-      const read = async () => extractGamePage(await fetchRsc(fetchImpl, url));
+      const read = async () => extractGamePage(await fetchRsc(fetchImpl, url, pace));
       // One retry: across ~90 pages the odd one comes back without its
       // data, once in a few sweeps, and one bad page fails the sweep.
-      const page = await read().catch(read);
+      const page = await read().catch((err: unknown) => {
+        if (err instanceof RateLimited) throw err;
+        return read();
+      });
       perGame[i] = toCampaigns(game, page, now(), featured);
       if (game.id !== undefined) {
         activity[game.id] = { lastEndedAt: epochMs(game.lastEndedAt), past: page.history };

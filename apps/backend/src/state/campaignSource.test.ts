@@ -30,19 +30,32 @@ const index = rsc(`["$","$L26",null,{"games":[
 ]}]`);
 
 /**
- * The home page: featured campaigns, the only place in Twitch's shape
- * and so the only place naming each campaign's owner.
+ * The home page: featured campaigns in sections -- recently ended,
+ * running, scheduled -- the only place in Twitch's shape and so the only
+ * place naming each campaign's owner.
  */
-const home = rsc(`["$","$L2b",null,{"campaigns":[
+const home = rsc(`["$","$L2b",null,{"recent":[
+  {"id":"c0","name":"Ended","startAt":"$D2026-10-01T15:00:00.000Z",
+   "endAt":"$D2026-10-08T14:59:59.999Z",
+   "game":{"id":"500188","slug":"hunt-showdown","urlSlug":"hunt-showdown"},
+   "owner":{"id":"o3","name":"Co-promoter","type":"Organization"},
+   "timeBasedDrops":[]},
+  {"id":"c8","name":"Old","startAt":"$D2026-10-01T15:00:00.000Z",
+   "endAt":"$D2026-10-08T14:59:59.999Z",
+   "game":{"id":"7","slug":"old-game","urlSlug":"old-game"},
+   "owner":{"id":"o4","name":"Old Studio","type":"Organization"},
+   "timeBasedDrops":[]}
+ ],"current":[
+  {"id":"c2","name":"Week 1 [Pt. 2]","startAt":"$D2026-10-28T15:00:00.000Z",
+   "endAt":"$D2026-11-02T14:59:59.999Z",
+   "game":{"id":"500188","slug":"hunt-showdown","urlSlug":"hunt-showdown"},
+   "owner":{"id":"o2","name":"Crytek GmbH","type":"Organization"},
+   "timeBasedDrops":[]}
+ ],"scheduled":[
   {"id":"c9","name":"Scheduled","startAt":"$D2026-10-30T15:00:00.000Z",
    "endAt":"$D2026-11-01T14:59:59.999Z",
    "game":{"id":"177579460","slug":"fellowship-1","urlSlug":"fellowship"},
    "owner":{"id":"o1","name":"Chief Rebel","type":"Organization"},
-   "timeBasedDrops":[]},
-  {"id":"c2","name":"Week 1 [Pt. 2]","startAt":"$D2026-10-30T15:00:00.000Z",
-   "endAt":"$D2026-11-02T14:59:59.999Z",
-   "game":{"id":"500188","slug":"hunt-showdown","urlSlug":"hunt-showdown"},
-   "owner":{"id":"o2","name":"Crytek GmbH","type":"Organization"},
    "timeBasedDrops":[]}
 ]}]`);
 
@@ -93,11 +106,34 @@ test("throws when the index carries no games array", () => {
 });
 
 test("reads the featured games' slugs off the home page", () => {
-  expect(extractFeatured(home).slugs).toEqual(["fellowship", "hunt-showdown"]);
+  expect(extractFeatured(home, NOW).slugs.sort()).toEqual(["fellowship", "hunt-showdown"]);
+});
+
+test("does not sweep a game whose featured campaign has ended", () => {
+  // Its page would add nothing: ended campaigns are dropped from it.
+  expect(extractFeatured(home, NOW).slugs).not.toContain("old-game");
+});
+
+test("an ended campaign still names the studio behind its game", () => {
+  expect(extractFeatured(home, NOW).gameOwners.get("old-game"))
+    .toEqual({ name: "Old Studio", type: "Organization" });
+});
+
+test("a game's running campaign names its owner over an ended one", () => {
+  expect(extractFeatured(home, NOW).gameOwners.get("hunt-showdown"))
+    .toEqual({ name: "Crytek GmbH", type: "Organization" });
+});
+
+test("finds the featured campaigns whatever their section is called", () => {
+  // The sections have been renamed before: "campaigns" became
+  // "current", "recent" and "scheduled".
+  const renamed = rsc(`{"live":[{"id":"c2","endAt":"$D2026-11-02T14:59:59.999Z",
+    "game":{"urlSlug":"hunt-showdown"},"timeBasedDrops":[]}]}`);
+  expect(extractFeatured(renamed, NOW).slugs).toEqual(["hunt-showdown"]);
 });
 
 test("throws when the home page carries no campaigns", () => {
-  expect(() => extractFeatured(rsc(`{"campaigns":[{"startAt":"x"}]}`)))
+  expect(() => extractFeatured(rsc(`{"campaigns":[{"startAt":"x"}]}`), NOW))
     .toThrow(/home page/);
 });
 
@@ -182,7 +218,7 @@ test("falls back to the tracker's slug when the page omits Twitch's", () => {
 });
 
 test("names a featured campaign's own owner", () => {
-  const out = toCampaigns(huntGame, huntPage(), NOW, extractFeatured(home));
+  const out = toCampaigns(huntGame, huntPage(), NOW, extractFeatured(home, NOW));
   expect(out.find((c) => c.id === "c2")?.owner)
     .toEqual({ name: "Crytek GmbH", type: "Organization" });
 });
@@ -191,7 +227,7 @@ test("gives a game's other campaigns the owner featured for that game", () => {
   // The game's publisher field is the tracker's own guess, and wrong
   // for some -- Hunt's reads "Twitch Gaming". A campaign of the same game
   // is near enough always run by the same studio.
-  const out = toCampaigns(huntGame, huntPage(), NOW, extractFeatured(home));
+  const out = toCampaigns(huntGame, huntPage(), NOW, extractFeatured(home, NOW));
   expect(out.find((c) => c.id === "c1")?.owner)
     .toEqual({ name: "Crytek GmbH", type: "Organization" });
 });
@@ -215,12 +251,19 @@ test("drops campaigns that have ended and keeps upcoming ones", () => {
   expect(out.map((c) => c.name)).toEqual(["HS 1896 Halloween 2026", "Week 1 [Pt. 2]"]);
 });
 
+/** The tracker's answer while its rate limit is on. */
+const TOO_MANY = Symbol("429");
+
 /** A fetch answering each URL from a table, 404 for anything else. */
-function site(pages: Record<string, string | (() => string)>) {
+function site(pages: Record<string, string | typeof TOO_MANY | (() => string | typeof TOO_MANY)>) {
   return vi.fn(async (url: string) => {
-    const page = pages[url.replace("https://twitch-drops.fenrisapps.com", "")];
-    if (page === undefined) return { ok: false, status: 404, text: async () => "" };
-    return { ok: true, status: 200, text: async () => (typeof page === "string" ? page : page()) };
+    const entry = pages[url.replace("https://twitch-drops.fenrisapps.com", "")];
+    const page = typeof entry === "function" ? entry() : entry;
+    if (page === TOO_MANY) {
+      return { ok: false, status: 429, headers: new Headers({ "retry-after": "3" }), text: async (): Promise<string> => "" };
+    }
+    if (page === undefined) return { ok: false, status: 404, text: async (): Promise<string> => "" };
+    return { ok: true, status: 200, text: async (): Promise<string> => page };
   });
 }
 
@@ -230,10 +273,16 @@ const fellowshipPage = gamePage(`[
   {"id":"c1","name":"Shared","startAt":"$D2026-10-26T15:00:00.000Z",
    "endAt":"$D2026-11-09T13:59:59.999Z","drops":[]}]`, `"twitchSlug":"fellowship-1",`);
 
-const fetchAll = (impl: ReturnType<typeof site>, alsoGameIds: string[] = []) =>
-  fetchCampaigns({
+/** Every wait of a sweep, in ms, in the order they were asked for. */
+let waits: number[] = [];
+
+const fetchAll = (impl: ReturnType<typeof site>, alsoGameIds: string[] = []) => {
+  waits = [];
+  return fetchCampaigns({
     fetchImpl: impl as unknown as typeof fetch, now: () => NOW, alsoGameIds,
+    sleep: async (ms) => { waits.push(ms); },
   });
+};
 
 test("sweeps the game pages of running and featured games only", async () => {
   // fellowship has nothing running, so only the home page reveals its
@@ -276,6 +325,48 @@ test("retries a game page that comes back without its data", async () => {
     "/games/fellowship": fellowshipPage,
   });
   expect((await fetchAll(impl)).campaigns).toHaveLength(3);
+});
+
+test("starts one request every 500ms", async () => {
+  // Faster trips the tracker's Cloudflare rate limit.
+  const impl = site({
+    "/games": index, "/": home,
+    "/games/hunt-showdown": gamePage(huntCampaigns),
+    "/games/fellowship": fellowshipPage,
+  });
+  await fetchAll(impl);
+  expect(impl).toHaveBeenCalledTimes(4);
+  expect(waits).toEqual([500, 500, 500, 500]);
+});
+
+test("waits out a rate limit, longer than its Retry-After asks", async () => {
+  let refused = 0;
+  const impl = site({
+    "/games": index, "/": home,
+    "/games/hunt-showdown": () => (refused++ < 2 ? TOO_MANY : gamePage(huntCampaigns)),
+    "/games/fellowship": fellowshipPage,
+  });
+  expect((await fetchAll(impl)).campaigns).toHaveLength(3);
+  expect(waits.filter((ms) => ms !== 500)).toEqual([15_000, 30_000]);
+});
+
+test("gives up on a rate limit that outlasts its waits", async () => {
+  // Without retrying the page again: the catalogue's own retry comes
+  // later, and the previous list serves until then.
+  const impl = site({
+    "/games": index, "/": home,
+    "/games/hunt-showdown": TOO_MANY,
+    "/games/fellowship": fellowshipPage,
+  });
+  await expect(fetchAll(impl)).rejects.toThrow(/rate-limiting/);
+  expect(waits.filter((ms) => ms !== 500)).toEqual([15_000, 30_000, 60_000]);
+});
+
+test("requests refused together wait once", async () => {
+  // Both start before either answer comes back.
+  const impl = site({ "/games": TOO_MANY, "/": TOO_MANY });
+  await expect(fetchAll(impl)).rejects.toThrow(/rate-limiting/);
+  expect(waits.filter((ms) => ms !== 500)).toEqual([15_000, 30_000, 60_000]);
 });
 
 test("fails the whole sweep when a game page stays broken", async () => {
