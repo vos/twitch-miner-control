@@ -1,10 +1,11 @@
 import { configure } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
-// jsdom does not implement matchMedia, but Mantine's provider queries it on
-// mount (color scheme detection). Without this stub every test that renders
-// a Mantine component fails with "window.matchMedia is not a function"
-// before it reaches any assertion.
+// Replaces jsdom's own matchMedia, which answers like a desktop with a
+// mouse. Every query except width answers false, so the tests run as a
+// device without hover: the popovers that bind hover handlers only where
+// `(hover: hover)` matches are tested on the tap path, where a click must
+// open them.
 //
 // Width queries are answered against jsdom's own 1024px window rather than
 // with a blanket false: the app asks whether it is on a desktop-width
@@ -21,7 +22,7 @@ function widthMatches(query: string): boolean {
   return bound === "min" ? window.innerWidth >= px : window.innerWidth <= px;
 }
 
-if (typeof window !== "undefined" && !window.matchMedia) {
+if (typeof window !== "undefined") {
   window.matchMedia = (query: string): MediaQueryList => ({
     matches: widthMatches(query),
     media: query,

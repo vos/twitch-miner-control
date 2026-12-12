@@ -1,8 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-// Default import only: web-push is CommonJS, and Node's ESM loader cannot
-// see its exports as named imports even though TypeScript and Vitest can.
-import webpush from "web-push";
-import type { RequestOptions } from "web-push";
+// Named imports only: web-push 4 is ESM with no default export.
+import { generateVAPIDKeys, sendNotification, type RequestOptions } from "web-push";
 import { kindInfo, type Notification } from "../catalogue.js";
 import type { Channel, SendResult } from "../notifier.js";
 import type { Destination, PushSubscriptionJson } from "../store.js";
@@ -28,7 +26,7 @@ export interface VapidKeys {
  */
 export function loadOrCreateVapid(
   path: string,
-  generate: () => VapidKeys = () => webpush.generateVAPIDKeys(),
+  generate: () => VapidKeys = () => generateVAPIDKeys(),
 ): VapidKeys {
   if (existsSync(path)) {
     try {
@@ -124,7 +122,7 @@ export class WebPushChannel implements Channel {
 
   constructor(private readonly deps: WebPushChannelDeps) {
     this.sendFn = deps.send ?? ((subscription, payload, options) =>
-      webpush.sendNotification(subscription, payload, options));
+      sendNotification(subscription, payload, options));
     this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.retryDelayMs = deps.retryDelayMs ?? 30_000;
   }
