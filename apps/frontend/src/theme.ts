@@ -19,6 +19,12 @@ export const theme = createTheme({
   fontFamily: "Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",
   fontFamilyMonospace: "JetBrains Mono, ui-monospace, SFMono-Regular, monospace",
   defaultRadius: "md",
+  /**
+   * Buttons, checkboxes, switches and other controls take their cursor
+   * from this. Mantine follows native controls and shows the arrow; the
+   * app's own clickable rows, badges and cards show the hand.
+   */
+  cursorType: "pointer",
   headings: {
     fontFamily: "Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",
     fontWeight: "700",
