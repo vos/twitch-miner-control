@@ -1,4 +1,4 @@
-import { Tooltip } from "@mantine/core";
+import { Popover, Tooltip } from "@mantine/core";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -27,4 +27,16 @@ test("an open tooltip is still visible once it has been positioned", async () =>
   await userEvent.hover(screen.getByText("Badge"));
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(screen.getByRole("tooltip")).toHaveTextContent("why");
+});
+
+test("an open popover is still visible once it has been positioned", async () => {
+  renderApp(
+    <Popover>
+      <Popover.Target><button>Badge</button></Popover.Target>
+      <Popover.Dropdown><a href="/why">why</a></Popover.Dropdown>
+    </Popover>,
+  );
+  await userEvent.click(screen.getByText("Badge"));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(screen.getByRole("link")).toHaveTextContent("why");
 });

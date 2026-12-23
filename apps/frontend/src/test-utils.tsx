@@ -8,13 +8,16 @@ import { theme } from "./theme.js";
 /**
  * The app's theme, less one behaviour jsdom cannot support.
  *
- * Mantine hides a tooltip whose target is scrolled out of view. jsdom
- * measures every element as 0x0, which reads as out of view, so a tooltip
+ * Mantine hides a tooltip or popover whose target is scrolled out of view.
+ * jsdom measures every element as 0x0, which reads as out of view, so either
  * would turn `display: none` a moment after opening and a findByRole would
  * pass or fail on whether it looked before that.
  */
 const testTheme = mergeThemeOverrides(theme, {
-  components: { Tooltip: { defaultProps: { hideDetached: false } } },
+  components: {
+    Popover: { defaultProps: { hideDetached: false } },
+    Tooltip: { defaultProps: { hideDetached: false } },
+  },
 });
 
 /**

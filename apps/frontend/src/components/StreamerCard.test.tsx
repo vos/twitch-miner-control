@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { FLOAT_MS } from "./GainFloat.js";
 import { StreamerCard } from "./StreamerCard.js";
 import type { StreamerState } from "../api/useLiveState.js";
+import { renderApp } from "../test-utils.js";
 
 const base: StreamerState = {
   username: "alpha", displayName: "Alpha", channelId: "1",
@@ -18,9 +19,7 @@ const base: StreamerState = {
 };
 
 const view = (streamer: Partial<StreamerState> = {}) =>
-  render(
-    <MantineProvider><StreamerCard streamer={{ ...base, ...streamer }} /></MantineProvider>,
-  );
+  renderApp(<StreamerCard streamer={{ ...base, ...streamer }} />);
 
 test("shows the exact balance, not an abbreviated one", () => {
   view({ points: 1234567 });
