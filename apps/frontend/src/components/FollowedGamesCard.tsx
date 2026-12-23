@@ -1,7 +1,7 @@
 import { Anchor, Button, Card, Group, Stack, Text } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import {
-  type FollowedGame, type SkippedCampaign, idleActivity, runningCampaigns,
+  type FollowedGame, type SkippedCampaign, campaignCounts, countLabel, idleActivity,
 } from "../lib/followedGames.js";
 import { CampaignBoxArt } from "./CampaignBoxArt.js";
 import type { ResolvedCampaign } from "./CampaignCard.js";
@@ -54,7 +54,7 @@ export function FollowedGamesCard({
           {[...games]
             .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
             .map((game) => {
-              const count = runningCampaigns(game.id, campaigns);
+              const label = countLabel(campaignCounts(game.id, campaigns));
               const skips = skipped.filter((s) => s.game.id === game.id).length;
               return (
                 <Group
@@ -81,10 +81,8 @@ export function FollowedGamesCard({
                         </Anchor>
                       )}
                       <Text size="xs" c="dimmed">
-                        {count === 0
-                          ? ["No campaigns right now", idleActivity(game.rhythm)]
-                            .filter((part) => part !== null).join(" · ")
-                          : count === 1 ? "1 campaign running" : `${count} campaigns running`}
+                        {label ?? ["No campaigns right now", idleActivity(game.rhythm)]
+                          .filter((part) => part !== null).join(" · ")}
                         {skips > 0 && ` · ${skips} skipped`}
                       </Text>
                     </div>

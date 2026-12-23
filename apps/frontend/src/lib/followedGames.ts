@@ -33,33 +33,57 @@ export interface FollowResponse {
   notFound: string[];
 }
 
-/** How many of a game's campaigns are listed and not over. */
-export function runningCampaigns(
+/** Whether a campaign's window has yet to open. */
+export function isScheduled(campaign: ResolvedCampaign, now: number): boolean {
+  return campaign.startsAt !== null && campaign.startsAt > now;
+}
+
+/** How many campaigns have opened, and how many are still to come. */
+export interface CampaignCounts {
+  running: number;
+  scheduled: number;
+}
+
+/** A game's campaigns that are listed and not over. */
+export function campaignCounts(
   gameId: string,
   campaigns: readonly ResolvedCampaign[],
   now = Date.now(),
-): number {
-  return campaigns.filter(
+): CampaignCounts {
+  const current = campaigns.filter(
     (c) => c.game?.id === gameId && (c.endsAt === null || c.endsAt > now),
-  ).length;
+  );
+  const scheduled = current.filter((c) => isScheduled(c, now)).length;
+  return { running: current.length - scheduled, scheduled };
 }
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
+/** "2 campaigns running, 1 scheduled", or null when there are none. */
+export function countLabel({ running, scheduled }: CampaignCounts): string | null {
+  if (running > 0) {
+    return `${running} ${plural(running, "campaign", "campaigns")} running`
+      + (scheduled > 0 ? `, ${scheduled} scheduled` : "");
+  }
+  return scheduled > 0
+    ? `${scheduled} ${plural(scheduled, "campaign", "campaigns")} scheduled` : null;
+}
+
 /**
  * One line saying what a follow did, for the Followed games card.
  *
- * `subscribed` is what the follow added; `running` is how many campaigns
- * the followed games have. They differ when campaigns run but give the
- * follow nothing to add -- already collected, not earned by watching, or
- * subscribed by hand -- which is not the same as none running.
+ * `subscribed` is what the follow added; `counts` is how many campaigns
+ * the followed games have. They differ when there are campaigns that give
+ * the follow nothing to add -- already collected, not earned by watching, or
+ * subscribed by hand -- which is not the same as there being none.
  */
 export function followSummary(
   res: FollowResponse,
   subscribed: number,
-  running: number,
+  counts: CampaignCounts,
 ): string {
   const parts: string[] = [];
+  const label = countLabel(counts);
   const [first] = res.added;
   if (first !== undefined) {
     parts.push(res.added.length === 1
@@ -67,8 +91,8 @@ export function followSummary(
       : `Following ${res.added.length} games`);
     parts.push(subscribed > 0
       ? `${subscribed} ${plural(subscribed, "campaign", "campaigns")} subscribed`
-      : running > 0
-        ? `${running} ${plural(running, "campaign", "campaigns")} running, none left to subscribe to`
+      : label !== null
+        ? `${label}, none left to subscribe to`
         : "no campaigns running right now");
   } else if (res.alreadyFollowed.length > 0) {
     parts.push("Already following");

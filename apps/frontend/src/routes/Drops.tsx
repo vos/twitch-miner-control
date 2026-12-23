@@ -26,7 +26,7 @@ import { watchedCampaigns } from "../lib/campaignHistory.js";
 import { matchesCampaign, matchesDrop, matchesHeader } from "../lib/campaignMatch.js";
 import { formatDateHour } from "../lib/formatClock.js";
 import {
-  type FollowResponse, type FollowedGame, followSummary, runningCampaigns,
+  type FollowResponse, type FollowedGame, campaignCounts, followSummary, isScheduled,
   skippedCampaigns, viaGameName,
 } from "../lib/followedGames.js";
 import { formatSpan } from "../lib/formatSpan.js";
@@ -121,11 +121,6 @@ const EMPTY: Record<View, string> = {
   collected: "Nothing collected yet.",
   history: "Nothing watched yet. Campaigns you make progress on are kept here, even after they end.",
 };
-
-/** Whether a campaign's window has yet to open. */
-function isScheduled(c: ResolvedCampaign, now: number): boolean {
-  return c.startsAt !== null && c.startsAt > now;
-}
 
 /** Whether a campaign's window has shut. */
 function hasEnded(c: ResolvedCampaign, now: number): boolean {
@@ -703,11 +698,13 @@ export function Drops({ jump = null }: {
       const res = await api.post<FollowResponse>("/api/followed-games", { ids });
       const after = await loadSubs();
       await loadRestart();
-      const running = res.added.reduce(
-        (sum, g) => sum + runningCampaigns(g.id, data?.campaigns ?? []), 0,
-      );
+      const counts = res.added.map((g) => campaignCounts(g.id, data?.campaigns ?? []));
       setFollowNotice(followSummary(
-        res, after.filter((s) => !before.has(s.id)).length, running,
+        res, after.filter((s) => !before.has(s.id)).length,
+        {
+          running: counts.reduce((sum, c) => sum + c.running, 0),
+          scheduled: counts.reduce((sum, c) => sum + c.scheduled, 0),
+        },
       ));
     } finally {
       setBusy(null);

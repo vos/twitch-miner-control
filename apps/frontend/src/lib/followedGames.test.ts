@@ -1,27 +1,39 @@
 import { expect, test } from "vitest";
 import {
-  dropsLastRan, followSummary, idleActivity, rhythmLabel, runningCampaigns, skippedCampaigns,
-  viaGameName,
+  campaignCounts, countLabel, dropsLastRan, followSummary, idleActivity, rhythmLabel,
+  skippedCampaigns, viaGameName,
 } from "./followedGames.js";
 
 const NOW = 10_000;
-const c = (id: string, gameId: string | null, endsAt: number | null = NOW + 1) => ({
+const c = (id: string, gameId: string | null, endsAt: number | null = NOW + 1, startsAt = 1) => ({
   id, name: id,
   game: gameId === null ? null : { id: gameId, slug: gameId, displayName: `Game ${gameId}` },
-  startsAt: 1, endsAt, drops: [], status: "untouched", complete: false,
+  startsAt, endsAt, drops: [], status: "untouched", complete: false,
 }) as never;
 
-test("runningCampaigns counts a game's campaigns that have not ended", () => {
-  expect(runningCampaigns("g1", [c("a", "g1"), c("b", "g1", NOW), c("x", "g2")], NOW)).toBe(1);
+test("campaignCounts tells a game's running campaigns from its scheduled ones", () => {
+  const campaigns = [
+    c("running", "g1"), c("ended", "g1", NOW), c("scheduled", "g1", NOW + 9, NOW + 1),
+    c("opening now", "g1", NOW + 9, NOW), c("other game", "g2"),
+  ];
+  expect(campaignCounts("g1", campaigns, NOW)).toEqual({ running: 2, scheduled: 1 });
+});
+
+test("countLabel names only what there is", () => {
+  expect(countLabel({ running: 1, scheduled: 0 })).toBe("1 campaign running");
+  expect(countLabel({ running: 2, scheduled: 1 })).toBe("2 campaigns running, 1 scheduled");
+  expect(countLabel({ running: 0, scheduled: 1 })).toBe("1 campaign scheduled");
+  expect(countLabel({ running: 0, scheduled: 2 })).toBe("2 campaigns scheduled");
+  expect(countLabel({ running: 0, scheduled: 0 })).toBeNull();
 });
 
 test("followSummary says what following did", () => {
   const rust = { id: "1", name: "Rust", slug: "rust", boxArtUrl: null };
-  expect(followSummary({ added: [rust], alreadyFollowed: [], notFound: [] }, 2, 2))
+  expect(followSummary({ added: [rust], alreadyFollowed: [], notFound: [] }, 2, { running: 2, scheduled: 0 }))
     .toBe("Following Rust · 2 campaigns subscribed");
-  expect(followSummary({ added: [rust, { ...rust, id: "2" }], alreadyFollowed: [], notFound: ["9"] }, 0, 0))
+  expect(followSummary({ added: [rust, { ...rust, id: "2" }], alreadyFollowed: [], notFound: ["9"] }, 0, { running: 0, scheduled: 0 }))
     .toBe("Following 2 games · no campaigns running right now · 1 not found on Twitch");
-  expect(followSummary({ added: [], alreadyFollowed: ["1"], notFound: [] }, 0, 0))
+  expect(followSummary({ added: [], alreadyFollowed: ["1"], notFound: [] }, 0, { running: 0, scheduled: 0 }))
     .toBe("Already following");
 });
 
@@ -29,10 +41,12 @@ test("followSummary tells running campaigns with nothing to add from none runnin
   // Already collected, not earned by watching, or subscribed by hand: they
   // run, but following adds nothing -- which is not "none running".
   const rust = { id: "1", name: "Rust", slug: "rust", boxArtUrl: null };
-  expect(followSummary({ added: [rust], alreadyFollowed: [], notFound: [] }, 0, 2))
+  expect(followSummary({ added: [rust], alreadyFollowed: [], notFound: [] }, 0, { running: 2, scheduled: 0 }))
     .toBe("Following Rust · 2 campaigns running, none left to subscribe to");
-  expect(followSummary({ added: [rust], alreadyFollowed: [], notFound: [] }, 0, 1))
+  expect(followSummary({ added: [rust], alreadyFollowed: [], notFound: [] }, 0, { running: 1, scheduled: 0 }))
     .toBe("Following Rust · 1 campaign running, none left to subscribe to");
+  expect(followSummary({ added: [rust], alreadyFollowed: [], notFound: [] }, 0, { running: 0, scheduled: 1 }))
+    .toBe("Following Rust · 1 campaign scheduled, none left to subscribe to");
 });
 
 test("viaGameName prefers the followed game, then the catalogue", () => {

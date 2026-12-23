@@ -6,7 +6,7 @@ import { IconSearch } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { api } from "../api/client.js";
 import {
-  type FollowedGame, type TwitchGame, dropsLastRan, runningCampaigns,
+  type FollowedGame, type TwitchGame, campaignCounts, dropsLastRan,
 } from "../lib/followedGames.js";
 import { CampaignBoxArt } from "./CampaignBoxArt.js";
 import type { ResolvedCampaign } from "./CampaignCard.js";
@@ -121,10 +121,13 @@ export function FollowGamesDialog({ opened, onClose, followed, campaigns, onConf
           )}
           {search.state === "done" && search.games.map((game) => {
             const already = following.has(game.id);
-            const count = runningCampaigns(game.id, campaigns);
-            // Only with nothing running: a running campaign already
-            // says the game is active.
-            const lastRan = count === 0 ? dropsLastRan(game.lastEndedAt) : null;
+            const { running, scheduled } = campaignCounts(game.id, campaigns);
+            // Short: on a phone the row also has to fit "Following".
+            const label = running > 0 ? `${running} ${running === 1 ? "campaign" : "campaigns"}`
+              : scheduled > 0 ? `${scheduled} scheduled` : null;
+            // Only without a campaign: one that runs or is scheduled
+            // already says the game is active.
+            const lastRan = label === null ? dropsLastRan(game.lastEndedAt) : null;
             return (
               <Group key={game.id} gap="sm" wrap="nowrap" py={4} data-testid="follow-result">
                 <Checkbox
@@ -141,10 +144,8 @@ export function FollowGamesDialog({ opened, onClose, followed, campaigns, onConf
                 {lastRan !== null && (
                   <Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>{lastRan}</Text>
                 )}
-                {count > 0 && (
-                  <Badge size="xs" variant="light" color="teal">
-                    {count === 1 ? "1 campaign" : `${count} campaigns`}
-                  </Badge>
+                {label !== null && (
+                  <Badge size="xs" variant="light" color="teal">{label}</Badge>
                 )}
                 {already && <Badge size="xs" variant="light" color="gray">Following</Badge>}
               </Group>

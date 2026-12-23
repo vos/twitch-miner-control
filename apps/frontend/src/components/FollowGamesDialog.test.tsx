@@ -112,6 +112,23 @@ test("a failed follow keeps the dialog open with the reason", async () => {
   expect(onClose).not.toHaveBeenCalled();
 });
 
+test("a result tells campaigns that run from ones that are only scheduled", async () => {
+  const campaign = (id: string, gameId: string, startsAt: number) => ({
+    id, name: id, startsAt, endsAt: Date.now() + 86_400_000,
+    game: { id: gameId, slug: "", displayName: gameId }, drops: [],
+  }) as never;
+  const soon = Date.now() + 3_600_000;
+  stubSearch(() => [elden, { ...rust, lastEndedAt: Date.now() - 86_400_000 }]);
+  open({ campaigns: [
+    campaign("a", elden.id, 1), campaign("b", elden.id, soon), campaign("c", rust.id, soon),
+  ] });
+  await userEvent.type(box(), "el");
+  const [first, second] = await screen.findAllByTestId("follow-result");
+  expect(first!.textContent).toMatch(/1 campaign$/);
+  expect(second!.textContent).toMatch(/1 scheduled$/);
+  expect(second!.textContent).not.toMatch(/last ran/);
+});
+
 test("a result with nothing running says when its drops last ran", async () => {
   // Tells a game worth following from one that has not run drops in a
   // year, before following it.

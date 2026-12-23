@@ -30,6 +30,15 @@ test("a followed game shows its running campaigns and links to Twitch", () => {
     .toBe("https://twitch.tv/directory/category/elden-ring");
 });
 
+test("a campaign that has yet to open is scheduled, not running", () => {
+  const scheduled = { ...(running as object), id: "c2", startsAt: Date.now() + 3_600_000 };
+  const { unmount } = renderApp(<FollowedGamesCard {...props({ campaigns: [scheduled] })} />);
+  expect(screen.getByText("1 campaign scheduled")).toBeTruthy();
+  unmount();
+  renderApp(<FollowedGamesCard {...props({ campaigns: [running, scheduled] })} />);
+  expect(screen.getByText("1 campaign running, 1 scheduled")).toBeTruthy();
+});
+
 test("a game with nothing running says so", () => {
   renderApp(<FollowedGamesCard {...props({ campaigns: [] })} />);
   expect(screen.getByTestId("followed-game").textContent).toMatch(/No campaigns right now/);
