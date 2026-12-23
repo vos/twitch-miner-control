@@ -1675,6 +1675,25 @@ test("GET /api/campaigns/history lists the campaigns watched, newest first", asy
   expect(res.json().campaigns.map((c: { id: string }) => c.id)).toEqual(["newer", "older"]);
 });
 
+test("GET /api/campaigns/history says when each drop was claimed", async () => {
+  ctx.campaignHistory.record({
+    id: "c1", name: "Alpha", game: null, owner: null, startsAt: 1, endsAt: 2,
+    status: "collected", complete: true, accountLink: null,
+    drops: [{
+      id: "d1", name: "Crate", benefits: [{ name: "Crate", imageUrl: null }],
+      requiredMinutes: 60, minutes: 60, status: "claimed", subOnly: false,
+      startsAt: null, endsAt: null,
+    }],
+  });
+  ctx.history.recordClaims([{ id: "r1", name: "Crate", campaignId: "c1", earnedAt: 1_234 }]);
+  const res = await ctx.app.inject({
+    method: "GET", url: "/api/campaigns/history", cookies: auth(),
+  });
+  const [campaign] = res.json().campaigns;
+  expect(campaign.lastClaimAt).toBe(1_234);
+  expect(campaign.drops[0].claimedAt).toBe(1_234);
+});
+
 test("GET /api/campaigns/history needs a session", async () => {
   expect((await ctx.app.inject({ url: "/api/campaigns/history" })).statusCode).toBe(401);
 });

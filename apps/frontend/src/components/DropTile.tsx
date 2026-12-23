@@ -1,8 +1,10 @@
 import {
-  Badge, Group, Popover, Progress, Stack, Text, Tooltip, UnstyledButton,
+  Group, Popover, Progress, Stack, Text, Tooltip, UnstyledButton,
 } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { narrowerWindow, windowLines } from "../lib/campaignWindow.js";
+import { formatPastDateHour } from "../lib/formatClock.js";
+import { DetailBadge } from "./DetailBadge.js";
 import { RewardIcon } from "./RewardIcon.js";
 import classes from "./DropTile.module.css";
 
@@ -36,6 +38,8 @@ export interface ResolvedDrop {
   /** The drop's own window, narrower than its campaign's on some. */
   startsAt?: number | null;
   endsAt?: number | null;
+  /** When it was claimed; null when it was not, or the time is unknown. */
+  claimedAt?: number | null;
 }
 
 /** The short label beside each drop, and the colour carrying its urgency. */
@@ -211,14 +215,16 @@ export function DropTile({ drop, campaignStartsAt = null, campaignEndsAt = null 
             </Popover.Dropdown>
           </Popover>
         )}
-        <Badge
+        <DetailBadge
           size="xs"
           color={state.colour}
           variant={drop.status === "claimable" ? "filled" : "light"}
-          data-testid="drop-state"
-        >
-          {state.label}
-        </Badge>
+          testId="drop-state"
+          label={state.label}
+          detail={drop.claimedAt == null
+            ? null
+            : `Claimed ${formatPastDateHour(drop.claimedAt)}`}
+        />
       </Group>
     </Group>
   );

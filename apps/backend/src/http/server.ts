@@ -26,6 +26,7 @@ import { recordSkipped } from "../drops/follow.js";
 import type { TwitchGame, TwitchGames } from "../twitch/categories.js";
 import type { PendingRestart } from "../drops/pendingRestart.js";
 import type { Campaign, CampaignCatalogue } from "../state/campaignCatalogue.js";
+import { withClaimTimes } from "../state/dropClaims.js";
 import { resolveCampaign } from "../state/dropState.js";
 import { dropRhythm } from "../state/dropRhythm.js";
 import type { CampaignHistory } from "../db/campaignHistory.js";
@@ -693,7 +694,9 @@ export function buildServer(deps: ServerDeps): AppServer {
         ? await deps.inventory.refresh()
         : await deps.inventory.get();
       return {
-        campaigns: cat.campaigns.map((c) => resolveCampaign(c, inv)),
+        campaigns: withClaimTimes(
+          cat.campaigns.map((c) => resolveCampaign(c, inv)), deps.history.allClaims(),
+        ),
         catalogueFetchedAt: cat.fetchedAt,
         catalogueStale: cat.stale,
         // Distinguishes "no campaigns are running" from "we could not
@@ -716,7 +719,7 @@ export function buildServer(deps: ServerDeps): AppServer {
      * grows, and only the History view reads it.
      */
     instance.get("/api/campaigns/history", async () => ({
-      campaigns: deps.campaignHistory.all(),
+      campaigns: withClaimTimes(deps.campaignHistory.all(), deps.history.allClaims()),
     }));
 
     /**

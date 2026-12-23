@@ -1,0 +1,6 @@
+/* Button reset as on DropBadge; the family only, never `font: inherit`. */
+.badge {
+  cursor: pointer;
+  border: none;
+  font-family: inherit;
+}

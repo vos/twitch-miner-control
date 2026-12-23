@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { formatClock, formatDateHour, formatDay } from "./formatClock.js";
+import { formatClock, formatDateHour, formatDay, formatPastDateHour } from "./formatClock.js";
 
 // Local time throughout: the container runs Europe/Berlin and vitest
 // pins no TZ, so fixtures are built the way the app reads them.
@@ -35,4 +35,12 @@ test("keeps minutes on the date stamp so the hour reads as a time", () => {
 
 test("leaves the time off a day-only label", () => {
   expect(formatDay(at(15))).not.toContain("15:00");
+});
+
+test("names the year on a past date only when it is not this one", () => {
+  const now = at(15);
+  expect(formatPastDateHour(at(9), now)).toBe(formatDateHour(at(9)));
+  const lastYear = formatPastDateHour(new Date(2025, 8, 17, 9, 5).getTime(), now);
+  expect(lastYear).toContain("2025");
+  expect(lastYear).toContain("09:05");
 });

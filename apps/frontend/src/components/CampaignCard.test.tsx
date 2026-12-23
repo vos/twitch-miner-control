@@ -5,6 +5,7 @@ import {
   CampaignCard, milestones, watchTime, type ResolvedCampaign,
 } from "./CampaignCard.js";
 import type { ResolvedDrop } from "./DropTile.js";
+import { formatPastDateHour } from "../lib/formatClock.js";
 import { renderApp } from "../test-utils.js";
 
 const campaign = (over: Partial<ResolvedCampaign> = {}): ResolvedCampaign => ({
@@ -754,4 +755,28 @@ test("no link warning when linked, unknown, or nothing is left to earn", () => {
     complete: true, accountLink: { linked: false, required: true, url: "https://example.com/link" },
   })} />);
   expect(screen.queryByTestId("campaign-unlinked")).not.toBeInTheDocument();
+});
+
+test("the collected badge says when the campaign was completed", async () => {
+  const lastClaimAt = new Date(2025, 11, 17, 3, 59).getTime();
+  renderApp(<CampaignCard campaign={campaign({ status: "collected", lastClaimAt })} />);
+  await userEvent.click(screen.getByTestId("campaign-status"));
+  expect((await screen.findByTestId("campaign-status-detail")).textContent)
+    .toBe(`Completed ${formatPastDateHour(lastClaimAt)}`);
+});
+
+test("an unfinished campaign's badge says when its last drop was claimed", async () => {
+  const lastClaimAt = new Date(2025, 11, 17, 3, 59).getTime();
+  renderApp(<CampaignCard campaign={campaign({
+    status: "partial", endsAt: Date.now() - 1_000, lastClaimAt,
+  })} />);
+  expect(screen.getByTestId("campaign-status").textContent).toBe("ended");
+  await userEvent.click(screen.getByTestId("campaign-status"));
+  expect((await screen.findByTestId("campaign-status-detail")).textContent)
+    .toBe(`Last drop claimed ${formatPastDateHour(lastClaimAt)}`);
+});
+
+test("a campaign with nothing claimed keeps a plain badge", () => {
+  renderApp(<CampaignCard campaign={campaign({ status: "partial", lastClaimAt: null })} />);
+  expect(screen.getByTestId("campaign-status").tagName).not.toBe("BUTTON");
 });

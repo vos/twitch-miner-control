@@ -2,6 +2,7 @@ import type { EventEmitter } from "node:events";
 import type { DropClaim, History } from "../db/history.js";
 import { NOTIFY_KIND } from "../notify/catalogue.js";
 import type { Notifier } from "../notify/notifier.js";
+import type { ResolvedCampaign, ResolvedDrop } from "./dropState.js";
 
 /**
  * How long after a claim attempt to reread the inventory. The miner's event
@@ -43,3 +44,44 @@ export function verifyClaimAttempts(deps: {
     }, CLAIM_VERIFY_DELAY_MS);
   });
 }
+
+export interface TimedCampaign extends Omit<ResolvedCampaign, "drops"> {
+  drops: (ResolvedDrop & { claimedAt: number | null })[];
+  /** When the latest of its claimed drops was claimed. */
+  lastClaimAt: number | null;
+}
+
+/**
+ * Adds when each drop was claimed, joined as campaigns are served rather
+ * than stored in the history's snapshots.
+ *
+ * A claim names its reward, not its drop, so a reward that two claimed
+ * drops share dates neither of them; it still counts for the campaign.
+ * Only claimed drops are matched: a sub reward earned later says nothing
+ * about when watching finished the campaign.
+ */
+export function withClaimTimes(
+  campaigns: readonly ResolvedCampaign[],
+  claims: readonly DropClaim[],
+): TimedCampaign[] {
+  return campaigns.map((campaign) => {
+    const own = claims.filter((c) => c.campaignId === campaign.id);
+    const claimed = campaign.drops.filter((d) => d.status === "claimed");
+    const awarding = (name: string) =>
+      claimed.filter((d) => d.benefits.some((b) => b.name === name));
+    return {
+      ...campaign,
+      drops: campaign.drops.map((drop) => ({
+        ...drop,
+        claimedAt: latest(own.filter((c) => {
+          const from = awarding(c.name);
+          return from.length === 1 && from[0] === drop;
+        })),
+      })),
+      lastClaimAt: latest(own.filter((c) => awarding(c.name).length > 0)),
+    };
+  });
+}
+
+const latest = (claims: readonly DropClaim[]): number | null =>
+  claims.length === 0 ? null : Math.max(...claims.map((c) => c.earnedAt));

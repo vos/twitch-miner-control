@@ -579,6 +579,13 @@ export class History {
     return this.db.prepare("SELECT 1 FROM drop_claims LIMIT 1").get() !== undefined;
   }
 
+  /** Every claim on record, in no particular order. */
+  allClaims(): DropClaim[] {
+    return this.db
+      .prepare("SELECT id, name, campaign_id AS campaignId, earned_at AS earnedAt FROM drop_claims")
+      .all() as DropClaim[];
+  }
+
   /** How many claims were earned in `[fromTs, toTs)`. */
   countClaims(fromTs: number, toTs: number): number {
     const row = this.db

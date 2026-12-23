@@ -5,9 +5,11 @@ import {
 import { useDisclosure } from "@mantine/hooks";
 import { useState } from "react";
 import { IconChevronDown, IconExternalLink, IconLinkOff } from "@tabler/icons-react";
+import { formatPastDateHour } from "../lib/formatClock.js";
 import { formatSpan } from "../lib/formatSpan.js";
 import { windowLines } from "../lib/campaignWindow.js";
 import { CampaignBoxArt } from "./CampaignBoxArt.js";
+import { DetailBadge } from "./DetailBadge.js";
 import { DropTile, type ResolvedDrop } from "./DropTile.js";
 import { RewardIcon } from "./RewardIcon.js";
 import classes from "./CampaignCard.module.css";
@@ -40,6 +42,8 @@ export interface ResolvedCampaign {
    * null when Twitch has not said.
    */
   accountLink?: { linked: boolean; required: boolean; url: string | null } | null;
+  /** When the latest of its claimed drops was claimed; null when none was. */
+  lastClaimAt?: number | null;
 }
 
 const STATUS: Record<CampaignStatus, { label: string; colour: string }> = {
@@ -318,6 +322,10 @@ export function CampaignCard({
   const now = Date.now();
   const upcoming = scheduled(campaign.startsAt, now);
   const status = badge(campaign.status, campaign.startsAt, campaign.endsAt, now);
+  const lastClaim = campaign.lastClaimAt == null
+    ? null
+    : `${campaign.status === "collected" ? "Completed" : "Last drop claimed"} ${
+      formatPastDateHour(campaign.lastClaimAt)}`;
   const count = campaign.drops.length;
   const over = campaign.endsAt !== null && campaign.endsAt <= now;
   // Why a subscription could do nothing here. The backend refuses one and
@@ -470,14 +478,14 @@ export function CampaignCard({
             <Text size="xs" c="dimmed" lineClamp={1} data-testid="campaign-owner">
               {campaign.owner?.name ?? `${count === 1 ? "1 drop" : `${count} drops`}`}
             </Text>
-            <Badge
+            <DetailBadge
               size="sm"
               color={status.colour}
               variant="light"
-              data-testid="campaign-status"
-            >
-              {status.label}
-            </Badge>
+              testId="campaign-status"
+              label={status.label}
+              detail={lastClaim}
+            />
           </Group>
 
           {/* Two bars, measuring two different things. Yours on top in

@@ -48,3 +48,13 @@ export const formatDay = (ts: number): string => dayOnly.format(ts);
 
 export const formatDateHour = (ts: number): string =>
   `${dayOnly.format(ts)}, ${clock.format(ts)}`;
+
+const dayWithYear = new Intl.DateTimeFormat(undefined, {
+  month: "short", day: "numeric", year: "numeric",
+});
+
+/** A date with its time, for records old enough to need their year. */
+export const formatPastDateHour = (ts: number, now = Date.now()): string =>
+  new Date(ts).getFullYear() === new Date(now).getFullYear()
+    ? formatDateHour(ts)
+    : `${dayWithYear.format(ts)}, ${clock.format(ts)}`;

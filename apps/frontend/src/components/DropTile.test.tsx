@@ -2,6 +2,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { DropTile, type ResolvedDrop } from "./DropTile.js";
+import { formatPastDateHour } from "../lib/formatClock.js";
 import { renderApp } from "../test-utils.js";
 
 const drop = (over: Partial<ResolvedDrop> = {}): ResolvedDrop => ({
@@ -216,4 +217,19 @@ test("a tile given no campaign window shows no drop dates", () => {
   // Without them it cannot tell a real sub-window from a copy.
   renderApp(<DropTile drop={drop({ startsAt: CS, endsAt: Date.now() })} />);
   expect(screen.queryByTestId("drop-window-note")).toBeNull();
+});
+
+test("the claimed badge says when the drop was claimed", async () => {
+  const claimedAt = new Date(2025, 10, 12, 18, 20).getTime();
+  renderApp(<DropTile drop={drop({ status: "claimed", minutes: 60, claimedAt })} />);
+  const badge = screen.getByRole("button", { name: /^claimed, .*18:20/i });
+  expect(screen.queryByTestId("drop-state-detail")).toBeNull();
+  await userEvent.click(badge);
+  expect((await screen.findByTestId("drop-state-detail")).textContent)
+    .toBe(`Claimed ${formatPastDateHour(claimedAt)}`);
+});
+
+test("a claimed drop with no known time keeps a plain badge", () => {
+  renderApp(<DropTile drop={drop({ status: "claimed", minutes: 60, claimedAt: null })} />);
+  expect(screen.queryByRole("button")).toBeNull();
 });
