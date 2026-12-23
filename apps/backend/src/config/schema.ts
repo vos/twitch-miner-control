@@ -133,8 +133,9 @@ export const usernameSchema = z.string().regex(/^[a-zA-Z0-9_]{4,25}$/);
 export const accountUsernameSchema = z.union([z.literal(""), usernameSchema]);
 
 export const PRIORITIES = [
-  "ORDER", "STREAK", "DROPS", "DROPS_ENDING_SOONEST", "SUBSCRIBED",
-  "POINTS_ASCENDING", "POINTS_DESCENDING", "WATCH_SESSION", "WEEKLY_REWARDS",
+  "ORDER", "STREAK", "DROPS", "DROPS_ENDING_SOONEST",
+  "DROPS_MOST_COMPLETE", "SUBSCRIBED", "POINTS_ASCENDING", "POINTS_DESCENDING",
+  "WATCH_SESSION", "WEEKLY_REWARDS",
 ] as const;
 
 /**

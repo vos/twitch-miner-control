@@ -21,7 +21,8 @@ import { IconGripVertical, IconPlus, IconX } from "@tabler/icons-react";
  */
 export const PRIORITY_LABELS: Array<[string, string]> = [
   ["STREAK", "Watch streaks"], ["DROPS", "Drops"],
-  ["DROPS_ENDING_SOONEST", "Drops ending soonest"], ["SUBSCRIBED", "Subscribed"],
+  ["DROPS_ENDING_SOONEST", "Drops ending soonest"],
+  ["DROPS_MOST_COMPLETE", "Most complete drops first"], ["SUBSCRIBED", "Subscribed"],
   ["WATCH_SESSION", "Watch session"], ["WEEKLY_REWARDS", "Weekly rewards"],
   ["ORDER", "List order"], ["POINTS_ASCENDING", "Fewest points first"],
   ["POINTS_DESCENDING", "Most points first"],
@@ -35,9 +36,8 @@ const labelOf = (value: string) =>
  *
  * Not a guess: with `priority=None` the constructor builds
  * `NestedSelector([watch_session(), watch_streak(), weekly_rewards_selector(),
- * drops(), order()])` (TwitchChannelPointsMiner.py). Note it is five of the
- * eight rules -- SUBSCRIBED and the points orderings are not consulted
- * unless you ask for them.
+ * drops(), order()])` (TwitchChannelPointsMiner.py). The rules not listed here are
+ * consulted only when asked for.
  */
 export const DEFAULT_PRIORITY = [
   "WATCH_SESSION", "STREAK", "WEEKLY_REWARDS", "DROPS", "ORDER",
@@ -55,7 +55,7 @@ interface Props {
  *
  * Two zones rather than one sortable list of everything, because a
  * priority has a position only once it is selected -- upstream's `priority`
- * is a list of the rules to apply, not a ranking of all eight. Selected
+ * is a list of the rules to apply, not a ranking of all of them. Selected
  * rules are draggable; the rest are add-buttons. An empty selection is
  * meaningful: Settings drops the key entirely, which is how upstream is
  * told to use its own built-in ordering.

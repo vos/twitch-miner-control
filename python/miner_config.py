@@ -14,6 +14,7 @@ from TwitchChannelPointsMiner.classes.StreamerSelector import (
     points_ascending,
     points_descending,
     sort_campaign_ending_soonest,
+    sort_drop_percentage_progress_descending,
     sort_drop_progress_descending,
     subscribed,
     watch_session,
@@ -70,6 +71,9 @@ PRIORITY_SELECTORS = {
     "DROPS": drops,
     "DROPS_ENDING_SOONEST": lambda: drops(
         [sort_campaign_ending_soonest, sort_drop_progress_descending]
+    ),
+    "DROPS_MOST_COMPLETE": lambda: drops(
+        [sort_drop_percentage_progress_descending, sort_campaign_ending_soonest]
     ),
     "SUBSCRIBED": subscribed,
     "POINTS_ASCENDING": points_ascending,

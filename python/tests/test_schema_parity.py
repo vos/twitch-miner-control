@@ -68,6 +68,12 @@ def test_every_priority_in_the_schema_has_a_selector():
     assert _listed(SOURCE.read_text(), "PRIORITIES") == set(PRIORITY_SELECTORS)
 
 
+def test_every_priority_is_offered_in_the_ui():
+    source = pathlib.Path("apps/frontend/src/components/PriorityList.tsx").read_text()
+    labels = _block(source, r"PRIORITY_LABELS: Array<\[string, string\]> = \[\n(.*?)\n\];")
+    assert set(re.findall(r'\["(\w+)",', labels)) == set(PRIORITY_SELECTORS)
+
+
 def test_nested_maps_match_the_allowed_nested_keys():
     """The nested maps are what keep a bet dict's inner keys renamed. A key
     added to one side only would hand Python a dict StreamerSettings rejects,

@@ -197,13 +197,17 @@ def test_mine_kwargs_carry_priority_and_startup_claim():
     assert kwargs["gql"].attempt_interval_seconds == 2
 
 
-def _drop_streamer(login, progress=0, ends=None):
+ENDS = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+
+def _drop_streamer(login, progress=0, ends=None, required=60):
     """A channel with a progressable drop, as the miner's selectors read it."""
     return SimpleNamespace(
         channel_id=f"id-{login}",
         username=login,
         any_campaign_has_progressable_drop=lambda campaigns: True,
         max_drop_progress=lambda campaigns: progress,
+        max_drop_percentage_progress=lambda campaigns: progress / required,
         min_drop_end_date=lambda campaigns: ends,
     )
 
@@ -227,6 +231,20 @@ def test_drops_ending_soonest_outranks_progress():
     soon = _drop_streamer("soon", 5, datetime(2026, 11, 1, tzinfo=timezone.utc))
     later = _drop_streamer("later", 55, datetime(2026, 12, 1, tzinfo=timezone.utc))
     assert _selected(["DROPS_ENDING_SOONEST"], [later, soon]) == ["id-soon"]
+
+
+def test_most_complete_drop_outranks_the_one_with_more_minutes():
+    long = _drop_streamer("long", 200, ENDS, required=240)
+    short = _drop_streamer("short", 28, ENDS, required=30)
+    assert _selected(["DROPS"], [short, long]) == ["id-long"]
+    assert _selected(["DROPS_MOST_COMPLETE"], [long, short]) == ["id-short"]
+
+
+def test_equally_complete_drops_go_to_the_campaign_ending_first():
+    """Untouched drops all sit at 0%, so ties are the usual starting state."""
+    soon = _drop_streamer("soon", 0, datetime(2026, 11, 1, tzinfo=timezone.utc))
+    later = _drop_streamer("later", 0, datetime(2026, 12, 1, tzinfo=timezone.utc))
+    assert _selected(["DROPS_MOST_COMPLETE"], [later, soon]) == ["id-soon"]
 
 
 def test_every_upstream_priority_has_a_selector():
