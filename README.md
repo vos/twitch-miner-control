@@ -1,8 +1,4 @@
-<p align="center">
-  <img src="docs/logo.png" alt="" width="240">
-</p>
-
-# Twitch Miner Control
+# <img src="docs/logo.png" alt="" width="48" align="absmiddle"> Twitch Miner Control
 
 A self-hosted web control panel for
 [Twitch Channel Points Miner](https://github.com/mpforce1/Twitch-Channel-Points-Miner).
@@ -94,31 +90,31 @@ games and drops are real campaigns.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <a href="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/drops.png"><img src="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/drops.png" alt="The Drops page: followed games, a ranked list of campaign subscriptions with the channels being watched, and campaign cards with progress bars"></a>
+      <img src="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/drops.png" alt="The Drops page: followed games, a ranked list of campaign subscriptions with the channels being watched, and campaign cards with progress bars">
       <br><b>Drops</b>: followed games, subscribed campaigns, and progress on each drop.
     </td>
     <td width="50%" valign="top">
-      <a href="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/activity.png"><img src="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/activity.png" alt="The end of the dashboard: gift subs with their end dates, and a list of recent events such as points gained, bonuses and drops claimed"></a>
+      <img src="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/activity.png" alt="The end of the dashboard: gift subs with their end dates, and a list of recent events such as points gained, bonuses and drops claimed">
       <br><b>Dashboard, further down</b>: gift subs and recent activity.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/insights.png"><img src="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/insights.png" alt="The Insights page: a calendar heatmap of points earned per day and a weekly recap with top channels"></a>
+      <img src="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/insights.png" alt="The Insights page: a calendar heatmap of points earned per day and a weekly recap with top channels">
       <br><b>Insights</b>: points earned per day, and a recap of the week.
     </td>
     <td width="50%" valign="top">
-      <a href="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/streamer-settings.png"><img src="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/streamer-settings.png" alt="The settings dialog of one streamer, over the streamer list, with switches for predictions, raids, drops, moments, watch streaks and community goals"></a>
+      <img src="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/streamer-settings.png" alt="The settings dialog of one streamer, over the streamer list, with switches for predictions, raids, drops, moments, watch streaks and community goals">
       <br><b>Settings per streamer</b>: override the defaults for one channel.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/streamer.png"><img src="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/streamer.png" alt="A streamer's details: a bar chart of points gained over 7 days, a table of streams, a strip per day of live and mined time with a pop-up explaining a partly mined stream, and a grid of the hours it is usually live"></a>
+      <img src="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/streamer.png" alt="A streamer's details: a bar chart of points gained over 7 days, a table of streams, a strip per day of live and mined time with a pop-up explaining a partly mined stream, and a grid of the hours it is usually live">
       <br><b>Streamer details</b>: points, streams, how much of each was mined, and the hours it is usually live.
     </td>
     <td width="50%" valign="top">
-      <a href="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/settings.png"><img src="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/settings.png" alt="The Settings page: default streamer settings such as raids, drops, watch streaks and chat presence, and an ordered list of the miner's priorities"></a>
+      <img src="https://raw.githubusercontent.com/vos/twitch-miner-control/screenshots/settings.png" alt="The Settings page: default streamer settings such as raids, drops, watch streaks and chat presence, and an ordered list of the miner's priorities">
       <br><b>Settings</b>: defaults for every streamer, and what the miner goes for first.
     </td>
   </tr>
