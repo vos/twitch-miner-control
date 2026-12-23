@@ -14,6 +14,9 @@ Web control panel for the Python Twitch Channel Points Miner (`vendor/miner`, a 
     pnpm --filter @app/backend exec vitest run src/db/history.test.ts -t "test name"
     pnpm --filter @app/frontend exec vitest run src/lib/coverageRows.test.ts
     pnpm --filter @app/backend exec tsc --noEmit -p .        # typecheck; same for @app/frontend
+    pnpm demo                   # built app on simulated data, :8090, password "demo", no Twitch
+    pnpm screenshots            # README images from the demo into screenshots/ (git-ignored)
+    pnpm screenshots:publish    # force-pushes them as the only commit of the `screenshots` branch
 
 There is no linter. CI runs `pnpm run build`, `pnpm test` and `uv run pytest`.
 
@@ -28,6 +31,7 @@ There is no linter. CI runs `pnpm run build`, `pnpm test` and `uv run pytest`.
 - **History** is in SQLite (`db/`). `streamer_sessions` are keyed on Twitch's stream id and start at Twitch's `createdAt`. `miner_sessions` hold miner uptime with a heartbeat. `poll_sessions` record when the backend was watching at all. `point_snapshots` are written on change only. Mined time is the intersection: live ∩ miner up ∩ on or after `streamers.first_seen_ts` (`state/spans.ts`). Time outside `poll_sessions` is "not tracked", never "offline".
 - **Drops** (`drops/engine.ts`) resolves campaign subscriptions and followed games into pools of live channels, and may schedule a miner restart (`drops/pendingRestart.ts`). The campaign catalogue comes from the Fenrisapps tracker (`state/campaignSource.ts`), because Twitch's own campaign query is bot-gated. Progress comes from Twitch.
 - **Notifications**: `notify/` holds sources, then the notifier, then channels (inbox, Web Push).
+- **Demo**: `apps/backend/src/demo/` seeds a data folder and starts the unmodified backend with `PYTHON_DIR=python/demo`, whose scripts stand in for the three above. An op added to `python/helpers/state.py` also needs an answer in `python/demo/helpers/state.py`; `python/tests/test_demo.py` fails otherwise.
 - **Frontend**: screens are switched client-side in `app.tsx`; there is no URL routing, and nav rows are buttons. Data hooks are in `src/api/`. Pure, unit-tested logic is in `src/lib/`. `src/sw/` is the service worker, built by `vite.sw.config.ts`.
 
 ## Gotchas
