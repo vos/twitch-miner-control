@@ -1,9 +1,21 @@
-import { MantineProvider } from "@mantine/core";
-import { render, type RenderResult } from "@testing-library/react";
+import { MantineProvider, mergeThemeOverrides } from "@mantine/core";
+import { render, type RenderResult, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { LiveStateProvider } from "./api/useLiveState.js";
 import { theme } from "./theme.js";
+
+/**
+ * The app's theme, less one behaviour jsdom cannot support.
+ *
+ * Mantine hides a tooltip whose target is scrolled out of view. jsdom
+ * measures every element as 0x0, which reads as out of view, so a tooltip
+ * would turn `display: none` a moment after opening and a findByRole would
+ * pass or fail on whether it looked before that.
+ */
+const testTheme = mergeThemeOverrides(theme, {
+  components: { Tooltip: { defaultProps: { hideDetached: false } } },
+});
 
 /**
  * Renders inside the same provider configuration as main.tsx.
@@ -14,7 +26,7 @@ import { theme } from "./theme.js";
  */
 export function renderApp(ui: ReactNode): RenderResult {
   return render(
-    <MantineProvider theme={theme} forceColorScheme="dark">
+    <MantineProvider theme={testTheme} forceColorScheme="dark">
       {ui}
     </MantineProvider>,
   );
@@ -73,6 +85,9 @@ export function restoreRects(): void {
  *
  * Pair with {@link stubRowRects}: without real geometry dnd-kit has nothing
  * to compare the dragged row against and the drag reorders nothing.
+ *
+ * Resolves once clicks work again: after a drop dnd-kit swallows every click
+ * on the document for 50ms, so the drop is not also taken as a click.
  */
 export async function dragBy(handle: HTMLElement, dy: number): Promise<void> {
   const user = userEvent.setup();
@@ -82,4 +97,22 @@ export async function dragBy(handle: HTMLElement, dy: number): Promise<void> {
     { target: handle, coords: { x: 10, y: 10 + dy } },
     { keys: "[/MouseLeft]", target: handle, coords: { x: 10, y: 10 + dy } },
   ]);
+  await clicksLand();
+}
+
+/** Waits until a click gets past the document's capture listeners. */
+async function clicksLand(): Promise<void> {
+  const probe = document.createElement("span");
+  let landed = false;
+  probe.addEventListener("click", () => { landed = true; });
+  document.body.append(probe);
+  try {
+    await waitFor(() => {
+      // Does not bubble, so no click-outside handler sees it.
+      probe.dispatchEvent(new MouseEvent("click"));
+      if (!landed) throw new Error("clicks are still blocked after the drag");
+    });
+  } finally {
+    probe.remove();
+  }
 }
