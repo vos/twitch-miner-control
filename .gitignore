@@ -7,7 +7,8 @@ cookies/
 *.db
 .env
 .worktrees/
-.claude/
+.claude/*
+!.claude/skills/
 __pycache__/
 *.pyc
 .venv/
