@@ -5,7 +5,7 @@ ENV TZ="$TZ"
 
 ARG CLAUDE_CODE_VERSION=latest
 
-# Install basic development tools and iptables/ipset
+# Install basic development tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
   less \
   git \
@@ -17,11 +17,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   unzip \
   gnupg2 \
   gh \
-  iptables \
-  ipset \
   iproute2 \
   dnsutils \
-  aggregate \
   jq \
   nano \
   vim \
@@ -33,9 +30,8 @@ RUN mkdir -p /usr/local/share/npm-global && \
 
 ARG USERNAME=node
 
-# Persist bash history.
-RUN SNIPPET="export PROMPT_COMMAND='history -a' && export HISTFILE=/commandhistory/.bash_history" \
-  && mkdir /commandhistory \
+# Holds the shell history volume; HISTFILE points here from .zshrc below.
+RUN mkdir /commandhistory \
   && touch /commandhistory/.bash_history \
   && chown -R $USERNAME /commandhistory
 
@@ -48,7 +44,7 @@ RUN mkdir -p /workspace /home/node/.claude && \
 
 WORKDIR /workspace
 
-ARG GIT_DELTA_VERSION=0.18.2
+ARG GIT_DELTA_VERSION=0.25.0
 RUN ARCH=$(dpkg --print-architecture) && \
   wget "https://github.com/dandavison/delta/releases/download/${GIT_DELTA_VERSION}/git-delta_${GIT_DELTA_VERSION}_${ARCH}.deb" && \
   sudo dpkg -i "git-delta_${GIT_DELTA_VERSION}_${ARCH}.deb" && \
@@ -69,7 +65,7 @@ ENV EDITOR=nano
 ENV VISUAL=nano
 
 # Default powerline10k theme
-ARG ZSH_IN_DOCKER_VERSION=1.2.0
+ARG ZSH_IN_DOCKER_VERSION=1.2.1
 RUN sh -c "$(wget -O- https://github.com/deluan/zsh-in-docker/releases/download/v${ZSH_IN_DOCKER_VERSION}/zsh-in-docker.sh)" -- \
   -p git \
   -p fzf \
@@ -97,21 +93,22 @@ RUN mkdir -p "${NPM_CONFIG_PREFIX}/bin" \
 # `corepack enable` only installs stub shims; the real pnpm is fetched on
 # first use, which otherwise stops at an interactive "Do you want to
 # continue?" prompt. Disable that prompt for good, and warm the cache at
-# build time so the first `pnpm install` doesn't wait on a download.
+# build time so the first `pnpm install` doesn't wait on a download. Running
+# pnpm once is part of that: its package only fetches the native binary then.
 #
 # PNPM_VERSION must track the `packageManager` pin in package.json. We can't
 # read that file here -- the build context is .devcontainer/, not the repo
 # root -- but a drift is harmless: corepack honours the pin at runtime and
 # just re-downloads, so the stale prefetch costs a download, not a failure.
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-ARG PNPM_VERSION=9.15.9
-RUN corepack install --global "pnpm@${PNPM_VERSION}"
+ARG PNPM_VERSION=12.29.0
+RUN corepack install --global "pnpm@${PNPM_VERSION}" && pnpm --version
 
 # Install uv, and let it provide the Python the project needs. The node:24
 # base is Debian bookworm, whose system Python is 3.11 -- older than the
 # >=3.12 in pyproject.toml -- so uv downloads its own interpreter rather
 # than relying on the distro's.
-ARG UV_VERSION=0.9.5
+ARG UV_VERSION=0.14.0
 RUN curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" | sh
 ENV PATH=/home/node/.local/bin:$PATH
 
@@ -120,13 +117,3 @@ ENV PATH=/home/node/.local/bin:$PATH
 # on demand anyway, so a drift here costs a download, not a broken build.
 ARG PYTHON_VERSION=3.12
 RUN uv python install "${PYTHON_VERSION}"
-
-
-# Copy and set up firewall script
-#COPY init-firewall.sh /usr/local/bin/
-#USER root
-#RUN chmod +x /usr/local/bin/init-firewall.sh && \
-#  echo "node ALL=(root) NOPASSWD: /usr/local/bin/init-firewall.sh" > /etc/sudoers.d/node-firewall && \
-#  chmod 0440 /etc/sudoers.d/node-firewall
-#USER node
-

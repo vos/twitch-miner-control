@@ -455,7 +455,9 @@ the ports, so the Vite URL opens on the host as usual.
 
 What it installs is the toolchain, not this project's dependencies: there
 is no `postCreateCommand`, so run the same setup steps above once inside
-the container before `pnpm dev`.
+the container before `pnpm dev`. Run `uv sync` again after rebuilding the
+container too: `.venv` survives on the bind mount, but the interpreter it
+links to does not.
 
 It deliberately has no Docker in it. Building the image and running
 `docker compose` — `scripts/smoke.sh` included — have to happen on the
